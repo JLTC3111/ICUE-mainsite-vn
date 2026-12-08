@@ -13,6 +13,55 @@ const exec = promisify(execFile)
 const fail = (message, status = 415) => Object.assign(new Error(message), { status })
 let active = 0
 
+// One decode also produces the private preview. The validated source bitstream
+// is kept as-is, so a browser-encoded photograph only goes through one lossy
+// encoder, and original files retain their colour profiles and pixels.
+export async function prepareRoomImage(bytes, mime, { optimized = false } = {}) {
+  if (active >= 2) throw fail('Media processing is busy. Please retry.', 429)
+  if (!bytes.length || bytes.length > ROOM_MEDIA_LIMIT) throw fail('Files must be 4 MB or smaller.', 413)
+  inspectStillImage(bytes, mime)
+  active++
+  const deadline = AbortSignal.timeout(35_000)
+  const options = { signal: deadline, timeout: 8_000, maxBuffer: 64 * 1024, windowsHide: true }
+  const safe = ['-v', 'error', '-max_alloc', '67108864', '-protocol_whitelist', 'file,pipe']
+  const probe = async path => {
+    const { stdout } = await exec(ffprobe.path, [...safe, '-show_entries', 'stream=codec_type,codec_name,width,height', '-of', 'json', path], options)
+    return JSON.parse(stdout).streams
+  }
+  let directory
+  try {
+    directory = await mkdtemp(join(tmpdir(), 'icue-room-media-'))
+    const input = join(directory, 'input'), output = join(directory, 'thumb.webp')
+    await writeFile(input, bytes, { mode: 0o600 })
+    const streams = await probe(input), image = streams?.[0]
+    if (streams?.length !== 1 || image.codec_type !== 'video'
+      || image.codec_name !== { 'image/jpeg': 'mjpeg', 'image/png': 'png', 'image/webp': 'webp' }[mime]
+      || !(image.width > 0 && image.height > 0) || image.width * image.height > 16_000_000
+      || Math.max(image.width, image.height) > (optimized ? 1920 : 8192)) {
+      throw fail('The image format or dimensions are unsupported.')
+    }
+    for (const [edge, quality] of [[480, 80], [384, 70], [256, 64], [160, 60]]) {
+      await exec(ffmpeg, [...safe, '-nostdin', '-y', '-threads', '1', '-filter_threads', '1',
+        '-err_detect', 'explode', '-xerror', '-i', input, '-map', '0:v:0', '-frames:v', '1',
+        '-vf', `scale=w='min(${edge},iw)':h='min(${edge},ih)':force_original_aspect_ratio=decrease:flags=lanczos,format=bgra`,
+        '-c:v', 'libwebp', '-threads', '1', '-quality', String(quality), '-compression_level', '4',
+        '-map_metadata', '-1', '-map_chapters', '-1', output], options)
+      const preview = new Uint8Array(await readFile(output))
+      if (!preview.length || preview.length > 60 * 1024) continue
+      inspectStillImage(preview, 'image/webp')
+      const [{ width, height }] = await probe(output)
+      if (width > 0 && height > 0 && width <= edge && height <= edge) return { bytes: preview, width, height }
+    }
+    throw fail('A readable preview could not be created. Choose a smaller image.')
+  } catch (error) {
+    if (error.status) throw error
+    throw Object.assign(fail('This image is corrupt, incomplete, incompatible, or too complex to process.'), { cause: error })
+  } finally {
+    try { if (directory) await rm(directory, { recursive: true, force: true }) }
+    finally { active-- }
+  }
+}
+
 /** Decode and rewrite local bytes, without accepting URLs or shell commands. */
 export async function sanitizeRoomMedia(bytes, mime) {
   if (active >= 2) throw fail('Media processing is busy. Please retry.', 429)

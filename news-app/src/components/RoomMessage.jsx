@@ -5,6 +5,8 @@ import { downloadRoomFile, roomChatRpc } from '../lib/roomChat'
 import { ROOM_REACTIONS } from '../lib/roomTimeline'
 import RoomComposer from './RoomComposer'
 import RoomQuote from './RoomQuote'
+import { RoomLightbox, RoomThumbnail } from './RoomMedia'
+import { formatRoomFileSize } from '../lib/roomImageOptimization'
 
 const EDIT_WINDOW = 48 * 60 * 60 * 1000
 const DELETE_WINDOW = 24 * 60 * 60 * 1000
@@ -59,6 +61,7 @@ export function RoomDocument({ document, labels }) {
 export default function RoomMessage({ message, roomId, userId, locale, labels, archived = false, allowReactions = false, onUpdated, onReply, onJump, onRefresh, direct, receipt }) {
   const [busy, setBusy] = useState(null), [error, setError] = useState(false), [editing, setEditing] = useState(false), [editDraft, setEditDraft] = useState(null), [confirm, setConfirm] = useState(null)
   const [pickerOpen, setPickerOpen] = useState(false), [reacting, setReacting] = useState(false)
+  const [lightbox, setLightbox] = useState(null)
   const [now, setNow] = useState(() => Date.now())
   const controller = useRef(null), alive = useRef(true)
   const pickerId = useId(), pickerButton = useRef(null), pickerGroup = useRef(null), reactionController = useRef(null)
@@ -118,7 +121,7 @@ export default function RoomMessage({ message, roomId, userId, locale, labels, a
     if (busy) return
     setBusy(file.id); setError(false)
     controller.current = new AbortController()
-    try { await downloadRoomFile(roomId, file, { signal: controller.current.signal }) } catch { if (alive.current) setError(true) } finally { if (alive.current) setBusy(null) }
+    try { await downloadRoomFile(roomId, file, { signal: controller.current.signal, accountId: userId }) } catch { if (alive.current) setError(true) } finally { if (alive.current) setBusy(null) }
   }
   async function change(name, args) {
     if (busy) return
@@ -129,7 +132,10 @@ export default function RoomMessage({ message, roomId, userId, locale, labels, a
       onUpdated?.(data.message)
       if (alive.current) { setEditing(false); setConfirm(null); void onRefresh?.() }
     } catch (cause) {
-      if (alive.current) setError(cause?.code === '22023' ? 'expired' : 'error')
+      if (alive.current) {
+        setError(name === 'media_restore' ? 'mediaUnavailable' : cause?.code === '22023' ? 'expired' : 'error')
+        if (name === 'media_restore') void onRefresh?.()
+      }
     } finally { if (alive.current) setBusy(null) }
   }
   function saveEdit() {
@@ -150,9 +156,35 @@ export default function RoomMessage({ message, roomId, userId, locale, labels, a
     {!deleted && message.reply_to_id != null && <RoomQuote quote={message.quote} labels={labels} onJump={message.quote && onJump ? () => onJump(message.reply_to_id) : undefined} />}
     {editing ? <RoomComposer key={locale} roomId={roomId} draft={editDraft} onDraft={setEditDraft} onSend={saveEdit} sending={busy === 'edit'} labels={labels} editing onCancel={() => { setEditing(false); setError(false) }} />
       : (deleted || roomDocumentHasContent(message.document)) && <div className="room-message__body">{deleted ? <p className="room-message__notice">{labels.deleted}</p> : <RoomDocument document={message.document} labels={labels} />}</div>}
-    {!editing && message.files?.length > 0 && <div className="room-message__files">{message.files.map(file => <div className="room-message__file" key={file.id}>{confirm === file.id ? <p className="room-message__confirm">{labels.confirmDeleteFile} <button type="button" onClick={() => change('delete_file', { p_file: file.id })} disabled={Boolean(busy)}>{labels.deleteFile}</button> <button type="button" onClick={() => setConfirm(null)} disabled={Boolean(busy)}>{labels.cancel}</button></p> : <><button className="room-message__download" type="button" onClick={() => download(file)} disabled={Boolean(busy)} aria-label={`${labels.download}: ${file.name}`}>
-      {file.mime === 'video/mp4' ? <Film size={20} aria-hidden="true" /> : <FileImage size={20} aria-hidden="true" />}<span><strong>{file.name}</strong><small>{(file.size / 1024 / 1024).toFixed(2)} MB</small></span><Download size={16} aria-hidden="true" />
-    </button>{canDelete && <button className="room-message__file-delete" type="button" aria-label={`${labels.deleteFile}: ${file.name}`} disabled={Boolean(busy)} onClick={() => setConfirm(file.id)}><X size={14} aria-hidden="true" /></button>}</>}</div>)}</div>}
+    {!editing && message.files?.length > 0 && <div className="room-message__files">
+      {message.files.map(file => <div className="room-media-attachment" key={file.id}>
+        {confirm !== file.id && file.thumbnail_width > 0 && file.thumbnail_height > 0 &&
+          <RoomThumbnail roomId={roomId} file={file} userId={userId} labels={labels} onOpen={() => setLightbox(file.id)} />}
+        <div className="room-message__file">{confirm === file.id
+          ? <p className="room-message__confirm">{file.thumbnail_width || file.recoverable ? labels.mediaConfirmDetach : labels.confirmDeleteFile}
+            {' '}<button type="button" onClick={() => change('delete_file', { p_file: file.id })} disabled={Boolean(busy)}>{labels.deleteFile}</button>
+            {' '}<button type="button" onClick={() => setConfirm(null)} disabled={Boolean(busy)}>{labels.cancel}</button></p>
+          : <>
+            <button className="room-message__download" type="button" onClick={() => download(file)} disabled={Boolean(busy)}
+              aria-label={`${file.original ? labels.mediaDownloadOriginal : labels.download}: ${file.name}`}>
+              {file.mime === 'video/mp4' ? <Film size={20} aria-hidden="true" /> : <FileImage size={20} aria-hidden="true" />}
+              <span><strong>{file.name}</strong><small>{formatRoomFileSize(file.size, locale)}</small></span><Download size={16} aria-hidden="true" />
+            </button>
+            {canDelete && <button className="room-message__file-delete" type="button" aria-label={`${labels.deleteFile}: ${file.name}`}
+              disabled={Boolean(busy)} onClick={() => setConfirm(file.id)}><X size={14} aria-hidden="true" /></button>}
+          </>}
+        </div>
+        {!deleted && lightbox === file.id && <RoomLightbox roomId={roomId} file={file} userId={userId} labels={labels} onClose={() => setLightbox(null)} />}
+      </div>)}
+    </div>}
+    {own && !archived && !editing && message.recoverable_files?.length > 0 &&
+      <ul className="room-media-recovery" aria-label={labels.mediaRecoverable}>
+        {message.recoverable_files.map(file => <li key={file.id}>
+          <span>{labels.mediaRecoverable} · {file.name}</span>
+          <button type="button" disabled={Boolean(busy)} aria-label={`${labels.mediaUndo} ${file.name}`}
+            onClick={() => change('media_restore', { p_file: file.id })}>{labels.mediaUndo}</button>
+        </li>)}
+      </ul>}
     {!editing && confirm === 'message' && <p className="room-message__confirm">{labels.confirmDelete} <button type="button" onClick={() => change('delete', { p_message_id: message.id })} disabled={Boolean(busy)}>{labels.deleteMessage}</button> <button type="button" onClick={() => setConfirm(null)} disabled={Boolean(busy)}>{labels.cancel}</button></p>}
     {!editing && reactions.length > 0 && <div className="room-message__reactions" role="group" aria-label={labels.reactions}>
       {reactions.map(({ emoji, count, mine }) => {

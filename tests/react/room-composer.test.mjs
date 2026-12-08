@@ -34,7 +34,7 @@ test('Shift+Enter inserts a real Tiptap paragraph, Enter sends, and IME confirma
       '@tiptap/extension-text-style': textStyle,
       'lucide-react': icons,
       './RoomMessage': { RoomDocument: Null, RoomSticker: Null },
-      '../lib/roomChat': { discardRoomFile: async () => {}, uploadRoomFile: async () => {}, validateRoomFile() {} },
+      '../lib/roomChat': { readRoomMedia: async () => null, cancelRoomAttachment: async () => {}, transferRoomAttachment: async () => null, discardRoomFile: async () => {}, uploadRoomFile: async () => {}, validateRoomFile() {} },
     },
   })
   const draft = { document: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hello world' }] }] }, files: [], sticker: null, pending: null }
@@ -83,7 +83,7 @@ test('editing a sent message saves in place and does not offer another upload', 
       '@tiptap/extension-text-style': textStyle,
       'lucide-react': icons,
       './RoomMessage': { RoomDocument: Null, RoomSticker: Null },
-      '../lib/roomChat': { discardRoomFile: async () => {}, uploadRoomFile: async () => {}, validateRoomFile() {} },
+      '../lib/roomChat': { readRoomMedia: async () => null, cancelRoomAttachment: async () => {}, transferRoomAttachment: async () => null, discardRoomFile: async () => {}, uploadRoomFile: async () => {}, validateRoomFile() {} },
     },
   })
   const draft = { document: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hello room' }] }] }, stickers: [], files: [], sticker: null, pending: null }
@@ -128,7 +128,7 @@ async function formattingComposer(t, { storage = new Map() } = {}) {
       '@tiptap/extension-text-style': textStyle,
       'lucide-react': icons,
       './RoomMessage': { RoomDocument: Null, RoomSticker: Null },
-      '../lib/roomChat': { discardRoomFile: async () => {}, uploadRoomFile: async () => {}, validateRoomFile() {} },
+      '../lib/roomChat': { readRoomMedia: async () => null, cancelRoomAttachment: async () => {}, transferRoomAttachment: async () => null, discardRoomFile: async () => {}, uploadRoomFile: async () => {}, validateRoomFile() {} },
     },
   })
   const initial = { document: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hello world' }] }] }, files: [], sticker: null, pending: null }
@@ -208,7 +208,7 @@ test('formatted messages render lists and palette styles, and never unlisted sty
   silenceRenderer(t)
   const labels = roomChatCopy('en')
   const { RoomDocument } = await sourceModule('news-app/src/components/RoomMessage.jsx', {
-    imports: { 'lucide-react': icons, '../lib/roomChat': { downloadRoomFile: async () => {}, roomChatRpc: async () => ({}) }, './RoomComposer': { default: Null } },
+    imports: { 'lucide-react': icons, '../lib/roomChat': { readRoomMedia: async () => null, cancelRoomAttachment: async () => {}, transferRoomAttachment: async () => null, downloadRoomFile: async () => {}, roomChatRpc: async () => ({}) }, './RoomComposer': { default: Null } },
   })
   const p = (text, marks) => ({ type: 'paragraph', content: [{ type: 'text', text, ...(marks && { marks }) }] })
   const document = { type: 'doc', content: [

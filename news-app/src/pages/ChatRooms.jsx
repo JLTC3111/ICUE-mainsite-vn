@@ -9,19 +9,21 @@ import useMediaQuery from '../hooks/useMediaQuery'
 import useRoomScroll from '../hooks/useRoomScroll'
 import useDmReadReceipt from '../hooks/useDmReadReceipt'
 import useDmSignals from '../hooks/useDmSignals'
+import useRoomAttachments from '../hooks/useRoomAttachments'
 import ChatHeader from '../components/ChatHeader'
 import NewsroomThemeToggle from '../components/NewsroomThemeToggle'
 import LatticeLoader from '../../../shared/ui/LatticeLoader.jsx'
 import RoomMessage from '../components/RoomMessage'
 import RoomComposer from '../components/RoomComposer'
 import { roomChatCopy } from '../lib/roomChatCopy'
+import { clearAttachmentDrafts, clearAttachmentSend, clearAttachmentSends, readAttachmentSend, saveAttachmentSend } from '../lib/roomAttachmentDrafts'
 import { recordRoomNetwork, roomChatRpc, subscribeDirectInbox, subscribeRoomActivity } from '../lib/roomChat'
 import { afterDmCursor, applyDmPage, newerDmState } from '../lib/directMessages'
 import { EMPTY_ROOM_DOCUMENT, mergeRoomMessages, normalizeRoomDocument, roomDocumentHasContent } from '../lib/roomDocument'
 import { createRoomRefresher, quoteFromRoomMessage, readRoomHistory, refreshRoomTimeline } from '../lib/roomTimeline'
 import './ChatRooms.css'
 
-const newDraft = () => ({ document: EMPTY_ROOM_DOCUMENT, sticker: null, files: [], pending: null, replyToId: null })
+const newDraft = () => ({ document: EMPTY_ROOM_DOCUMENT, sticker: null, pending: null, replyToId: null })
 const emptyThread = () => ({ messages: [], has_more: false, revision: null })
 const roomPageReader = (id, signal) => before => roomChatRpc('messages', { p_room_id: id, ...(before == null ? {} : { p_before: before }) }, { signal })
 const DM_CHECK_MS = 20_000
@@ -272,6 +274,7 @@ function RoomDirectory({ people, currentDirect, userId, labels, availability, on
 }
 
 function RoomWorkspace({ userId, user, profile, locale, labels }) {
+  const attachments = useRoomAttachments(userId)
   const [bootstrap, setBootstrap] = useState(null)
   const [selectedId, setSelectedId] = useState('')
   const [threads, setThreads] = useState({})
@@ -311,6 +314,7 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
   const includeDirectory = !directMode || panel === 'directory'
   const dmState = dmStates[roomId] || room?.dm_state
   const current = roomId ? threads[roomId] : null
+  const writableRoom = roomId && !readOnly(room) ? roomId : null
   const draft = drafts[selectedId] || newDraft()
   const threadVisible = !mobile || threadOpen
   const dmVisible = threadVisible && !panel
@@ -380,11 +384,17 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
     threadsRef.current = { ...threadsRef.current, [id]: next }
     setThreads(threadsRef.current)
     const pending = draftsRef.current[id]?.pending
-    if (pending && next.messages.some(message => message.client_id === pending.id && message.user_id === userId)) updateDraft(id, newDraft())
-  }, [updateDraft, userId])
+    if (pending && next.messages.some(message => message.client_id === pending.id && message.user_id === userId)) {
+      attachments.consume(id, pending.files)
+      clearAttachmentSend(userId, id)
+      updateDraft(id, newDraft())
+    }
+  }, [attachments, updateDraft, userId])
 
   const pruneRooms = useCallback(allowed => {
     allowedRef.current = allowed
+    attachments.allow(allowed)
+    clearAttachmentSends(userId, allowed)
     for (const [id, controller] of sends.current) {
       if (!allowed.has(id)) controller.abort()
     }
@@ -400,7 +410,17 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
       dmStatesRef.current = Object.fromEntries(Object.entries(dmStatesRef.current).filter(([id]) => allowed.has(id)))
       setDmStates(dmStatesRef.current)
     }
-  }, [])
+  }, [attachments, userId])
+
+  useEffect(() => {
+    if (!writableRoom) return
+    void attachments.hydrate(writableRoom)
+    const restored = readAttachmentSend(userId, writableRoom)
+    if (!restored?.pending?.files?.length || draftsRef.current[writableRoom]) return
+    if (threadsRef.current[writableRoom]?.messages.some(message => message.client_id === restored.pending.id && message.user_id === userId)) {
+      clearAttachmentSend(userId, writableRoom)
+    } else updateDraft(writableRoom, restored)
+  }, [attachments, updateDraft, userId, writableRoom])
 
   useEffect(() => {
     let timer, disposed = false, checkAccount = true, catchUp = false
@@ -591,18 +611,22 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
     const id = selectedRef.current, saved = draftsRef.current[id] || newDraft()
     if (id !== roomId || readOnly(room) || sends.current.has(id)) return
     if (!saved.pending && saved.replyToId != null && !quoteForDraft) return
+    const files = attachments.ready(id)
+    if (!saved.pending && (attachments.loading(id) || attachments.items(id).length !== files.length)) return
     let document
     try {
       document = normalizeRoomDocument({ ...saved.document, content: [...saved.document.content, ...(saved.sticker ? [{ type: 'sticker', attrs: { name: saved.sticker } }] : [])] })
     } catch { setError(true); return }
-    if (!saved.pending && !roomDocumentHasContent(document) && !saved.files?.length) return
-    const pending = saved.pending || { id: crypto.randomUUID(), document, files: saved.files.map(file => file.id), replyToId: saved.replyToId }
+    if (!saved.pending && !roomDocumentHasContent(document) && !files.length) return
+    const pending = saved.pending || { id: crypto.randomUUID(), document, files: files.map(file => file.id), replyToId: saved.replyToId }
     const controller = new AbortController()
     let confirmed = false
     if (directMode) dmLive.announceTyping(false)
     sends.current.set(id, controller)
     setSending(previous => new Set(previous).add(id))
-    updateDraft(id, { ...saved, pending })
+    const sendingDraft = { ...saved, pending }
+    updateDraft(id, sendingDraft)
+    if (pending.files.length) saveAttachmentSend(userId, id, sendingDraft)
     try {
       const data = await roomChatRpc('send', {
         p_room_id: id, p_client_id: pending.id, p_document: pending.document, p_files: pending.files,
@@ -615,8 +639,10 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
       setError(false)
     } catch (cause) {
       if (alive.current && !controller.signal.aborted && draftsRef.current[id]?.pending?.id === pending.id) {
-        if (cause?.code === 'P0002') updateDraft(id, { ...saved, pending: null, replyUnavailable: true })
-        else if (cause?.code === '42501') setError(true)
+        if (cause?.code === 'P0002') {
+          clearAttachmentSend(userId, id)
+          updateDraft(id, { ...saved, pending: null, replyUnavailable: true })
+        } else if (cause?.code === '42501') setError(true)
       }
     } finally {
       sends.current.delete(id)
@@ -794,6 +820,7 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
           </div>}
           {current && (readOnly(room) ? <p className="room-chat__read-only">{room.archived ? labels.archived : labels.dmReadOnly}</p> : <RoomComposer
             key={`${roomId}:${locale}`} roomId={roomId} draft={draft} onDraft={next => updateDraft(roomId, next)} onSend={send} sending={sending.has(roomId)} labels={labels}
+            attachments={attachments} locale={locale}
             direct={directMode} onTyping={directMode ? dmLive.announceTyping : undefined}
             quote={quoteForDraft} onClearQuote={() => updateDraft(roomId, { ...draftsRef.current[roomId], replyToId: null, replyUnavailable: false })} />)}
         </section> : <div className="room-chat__empty"><MessageSquare size={32} aria-hidden="true" /><p>{bootstrap.rooms.length ? labels.choose : labels.noRooms}</p></div>}
@@ -809,6 +836,16 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
 
 export default function ChatRooms() {
   const { user, profile, loading } = useAuth(), { i18n } = useTranslation()
+  const account = useRef(null)
+  useEffect(() => {
+    if (loading) return
+    const next = user?.id || null, previous = account.current
+    if (previous && previous !== next) {
+      void clearAttachmentDrafts(previous)
+      clearAttachmentSends(previous)
+    }
+    account.current = next
+  }, [loading, user?.id])
   const { theme, isDark } = useNewsroomTheme()
   const locale = i18n.resolvedLanguage || i18n.language || 'vi', labels = roomChatCopy(locale)
   useDocumentTitle(labels.title)

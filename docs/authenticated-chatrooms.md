@@ -102,8 +102,8 @@ The desktop sidebar lists Rooms and Direct messages and saves its width on the
 device. Members opens the full directory and presence controls. Mobile opens
 the selected thread at full width with a back button. The message history
 scrolls independently of the header and composer, and remembers the reading
-position when switching conversations or loading earlier messages. Drafts are
-held in memory for each conversation. Chatrooms share the newsroom light/dark
+position when switching conversations or loading earlier messages. Text drafts are held in memory for each conversation. Attachment drafts survive
+a reload on the same device while the account and room are still authorized. Chatrooms share the newsroom light/dark
 preference. New controls have English and Vietnamese copy.
 
 The compact Tiptap composer grows as you type. Its formatting row opens with
@@ -159,6 +159,10 @@ They respect reduced-motion preferences. Uploaded SVGs are intentionally
 unsupported. Animated PNG/WebP uploads are rejected; use a sticker or MP4.
 
 ## Media verification and deletion
+
+The [ICUE Chatrooms GGES profile](icue-gges-profile.md) documents Phase 3 uploads,
+private thumbnails, recovery, and the inactive retention proposals. The earlier
+file protocol described below remains available for existing clients.
 
 The website uses the native Netlify `room-chat-files` function. It accepts PNG,
 JPG/JPEG, WebP and MP4, **4 MiB per file**, with MP4 limited to **30 seconds**,

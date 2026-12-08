@@ -6,7 +6,12 @@ import { createMagickImageSanitizer } from './imageSanitizer.mjs'
 await magick.initializeImageMagick(await Deno.readFile(new URL(import.meta.resolve('npm:@imagemagick/magick-wasm@0.0.46/magick.wasm'))))
 const url = Deno.env.get('SUPABASE_URL')!
 const key = Deno.env.get('SUPABASE_ANON_KEY')!
-const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } })
+const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
+ auth: { persistSession: false, autoRefreshToken: false },
+ global: { fetch: (resource, init) => fetch(resource, {
+  ...init, signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(init?.signal ? [init.signal] : [])]),
+ }) },
+})
 Deno.serve(createRoomFilesHandler({
  admin,
  userClient: (request: Request) => createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false }, global: { headers: { Authorization: request.headers.get('authorization') || '' } } }),

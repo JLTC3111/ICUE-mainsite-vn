@@ -37,7 +37,7 @@ async function fixture(t, options = {}) {
       '../../../shared/ui/LatticeLoader.jsx': { default: Null },
       '../components/RoomComposer': { default: Composer },
       '../components/RoomMessage': { default: Message },
-      '../lib/roomChat': { recordRoomNetwork: async () => {}, subscribeRoomActivity() {}, subscribeDirectInbox() {}, roomChatRpc: async (name, args, request = {}) => {
+      '../lib/roomChat': { readRoomMedia: async () => null, cancelRoomAttachment: async () => {}, transferRoomAttachment: async () => null, recordRoomNetwork: async () => {}, subscribeRoomActivity() {}, subscribeDirectInbox() {}, roomChatRpc: async (name, args, request = {}) => {
         calls.push({ name, args, signal: request.signal, userId: auth.user?.id })
         if (name === 'bootstrap') return options.bootstrap ? options.bootstrap(auth.user) : { account: { ...auth.user, role: 'customer', display_name: auth.user.id }, rooms, can_manage: false }
         if (name === 'messages') return read(args, request)
@@ -427,7 +427,7 @@ test('the sender can edit or delete a recent message, and a deleted message leav
   const { default: RoomMessage } = await sourceModule('news-app/src/components/RoomMessage.jsx', {
     imports: {
       'lucide-react': icons,
-      '../lib/roomChat': {
+      '../lib/roomChat': { readRoomMedia: async () => null, cancelRoomAttachment: async () => {}, transferRoomAttachment: async () => null,
         downloadRoomFile: async () => {},
         roomChatRpc: async (name, args) => { calls.push({ name, args }); return { message: { id: args.p_message_id, deleted_at: '2026-11-09T12:00:00Z', document: { type: 'doc', content: [] }, files: [] } } },
       },

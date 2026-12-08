@@ -9,6 +9,7 @@ const PATHS = new Set([
   '/newsroom/.netlify/functions/room-chat-files',
 ])
 const SKIP_RESPONSE_HEADERS = new Set(['content-encoding', 'content-length', 'transfer-encoding', 'connection'])
+const MAX_REQUEST_BYTES = 4 * 1024 * 1024 + 64 * 1024
 
 function applyFunctionEnv(fileEnv) {
   const env = resolveServerEnv({ ...fileEnv, ...process.env })
@@ -32,9 +33,21 @@ export function roomFilesDevPlugin() {
         const urlPath = (req.url || '').split('?')[0]
         if (!PATHS.has(urlPath)) return next()
         const chunks = []
-        req.on('data', chunk => chunks.push(Buffer.from(chunk)))
+        let bytes = 0
+        req.on('data', chunk => {
+          bytes += chunk.length
+          if (bytes <= MAX_REQUEST_BYTES) chunks.push(Buffer.from(chunk))
+          else chunks.length = 0
+        })
         req.on('end', async () => {
           try {
+            if (bytes > MAX_REQUEST_BYTES) {
+              res.statusCode = 413
+              res.setHeader('Cache-Control', 'no-store')
+              res.setHeader('Content-Type', 'application/json; charset=utf-8')
+              res.end(JSON.stringify({ error: 'The upload request is too large.' }))
+              return
+            }
             applyFunctionEnv(fileEnv)
             roomFiles ??= (await import('../netlify/functions/room-chat-files.mjs')).default
             const headers = new Headers()

@@ -81,7 +81,65 @@ const dmCopy = {
   },
 }
 
+const mediaCopy = {
+  en: {
+    mediaChoose: 'Choose attachments',
+    mediaOriginal: 'Send as original file',
+    mediaOriginalHint: 'Original images keep their metadata. Up to 4 MB each.',
+    media_queued: 'Waiting',
+    media_optimizing: 'Optimizing',
+    media_uploading: 'Uploading',
+    media_uploaded: 'Uploaded',
+    media_cancelled: 'Cancelled',
+    mediaBadType: 'Choose a JPG, PNG, WebP, or MP4 file.',
+    mediaPhotoTooLarge: 'Choose a JPEG up to 20 MB for optimization.',
+    mediaFileTooLarge: 'Choose a file up to 4 MB.',
+    mediaDimensions: 'The photo dimensions exceed the processing limit.',
+    mediaInvalid: 'This file is incomplete, damaged, or unsupported.',
+    mediaQuality: 'A smaller copy could not keep enough detail. Try the original file or a smaller image.',
+    mediaDenied: 'You no longer have permission to upload this file.',
+    mediaBusy: 'The upload service is busy. Try again shortly.',
+    mediaConflict: 'The upload could not be confirmed. Try again or choose the file again.',
+    mediaInterrupted: 'The upload was interrupted. Retry to resume.',
+    mediaVolatile: 'This device could not save the attachment draft.',
+    mediaView: 'View image',
+    mediaDownloadOriginal: 'Download original file',
+    mediaConfirmDetach: 'Remove this attachment from the message? You can undo while the original is available.',
+    mediaRecoverable: 'Attachment removed',
+    mediaUndo: 'Undo removal',
+    mediaUnavailable: 'This attachment is unavailable.',
+  },
+  vi: {
+    mediaChoose: 'Chọn tệp đính kèm',
+    mediaOriginal: 'Gửi tệp gốc',
+    mediaOriginalHint: 'Ảnh gốc giữ nguyên siêu dữ liệu. Tối đa 4 MB mỗi tệp.',
+    media_queued: 'Đang chờ',
+    media_optimizing: 'Đang tối ưu',
+    media_uploading: 'Đang tải lên',
+    media_uploaded: 'Đã tải lên',
+    media_cancelled: 'Đã hủy',
+    mediaBadType: 'Chọn tệp JPG, PNG, WebP hoặc MP4.',
+    mediaPhotoTooLarge: 'Chọn ảnh JPEG tối đa 20 MB để tối ưu.',
+    mediaFileTooLarge: 'Chọn tệp tối đa 4 MB.',
+    mediaDimensions: 'Kích thước ảnh vượt giới hạn xử lý.',
+    mediaInvalid: 'Tệp chưa đầy đủ, bị hỏng hoặc không được hỗ trợ.',
+    mediaQuality: 'Bản thu nhỏ không giữ được đủ chi tiết. Hãy thử tệp gốc hoặc ảnh nhỏ hơn.',
+    mediaDenied: 'Bạn không còn quyền tải tệp này lên.',
+    mediaBusy: 'Dịch vụ tải tệp đang bận. Hãy thử lại sau ít phút.',
+    mediaConflict: 'Chưa thể xác nhận tệp đã tải lên. Hãy thử lại hoặc chọn lại tệp.',
+    mediaInterrupted: 'Quá trình tải lên bị gián đoạn. Hãy thử lại để tiếp tục.',
+    mediaVolatile: 'Thiết bị này không lưu được bản nháp tệp đính kèm.',
+    mediaView: 'Xem ảnh',
+    mediaDownloadOriginal: 'Tải tệp gốc',
+    mediaConfirmDetach: 'Gỡ tệp này khỏi tin nhắn? Bạn có thể hoàn tác khi tệp gốc còn tồn tại.',
+    mediaRecoverable: 'Đã gỡ tệp đính kèm',
+    mediaUndo: 'Hoàn tác gỡ tệp',
+    mediaUnavailable: 'Không thể truy cập tệp đính kèm này.',
+  },
+}
+
 export function roomChatCopy(locale) {
   const language = String(locale).split('-')[0]
-  return { ...en, ...translations[language], ...conversationCopy.en, ...conversationCopy[language], ...dmCopy.en, ...dmCopy[language] }
+  return { ...en, ...translations[language], ...conversationCopy.en, ...conversationCopy[language],
+    ...dmCopy.en, ...dmCopy[language], ...mediaCopy.en, ...mediaCopy[language] }
 }

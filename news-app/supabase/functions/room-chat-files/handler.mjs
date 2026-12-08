@@ -1,9 +1,12 @@
+import { jpegLayout, stripOptimizedMetadata } from './imageFormat.mjs'
+
 export const IMAGE_LIMIT = 4 * 1024 * 1024
 export const VIDEO_LIMIT = 4 * 1024 * 1024
 export const IMAGE_PIXELS = 8_000_000
 const BUCKET = 'room-chat'
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i
-const pathPattern = /^[a-f0-9-]{36}\/[a-f0-9-]{36}\.(png|jpe?g|webp|mp4)$/i
+const PART_SIZE = 1024 * 1024
+const pathPattern = /^[a-f0-9-]{36}\/[a-f0-9-]{36}\.(png|jpe?g|webp|mp4|thumb\.webp)$/i
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info, x-cleanup-key', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
 const json = (body, status = 200) => Response.json(body, { status, headers: cors })
 export const mediaIssue = (message, status = 400) => Object.assign(new Error(message), { status })
@@ -11,45 +14,11 @@ const ascii = (bytes, start, count) => String.fromCharCode(...bytes.subarray(sta
 const extensions = { 'image/png': ['png'], 'image/jpeg': ['jpg', 'jpeg'], 'image/webp': ['webp'], 'video/mp4': ['mp4'] }
 const extensionFor = mime => extensions[mime]?.[0]
 
-// A complete JPEG ends at its EOI marker. Cameras and editors often leave
-// padding after that marker; sanitizing rewrites the image and drops the tail.
-function completeJpeg(bytes) {
- if (bytes.length < 12 || bytes[0] !== 255 || bytes[1] !== 216) return false
- let index = 2
- const marker = () => {
-  if (index >= bytes.length || bytes[index] !== 255) return -1
-  while (index < bytes.length && bytes[index] === 255) index += 1
-  if (index >= bytes.length) return -1
-  return bytes[index++]
- }
- while (index < bytes.length) {
-  const kind = marker()
-  if (kind < 0 || kind === 216) return false
-  if (kind === 217) return true
-  if (kind === 1 || (kind >= 208 && kind <= 215)) continue
-  if (index + 2 > bytes.length) return false
-  const length = (bytes[index] << 8) | bytes[index + 1]
-  if (length < 2 || index + length > bytes.length) return false
-  index += length
-  if (kind !== 218) continue
-  while (index < bytes.length) {
-   if (bytes[index] !== 255) { index += 1; continue }
-   const next = marker()
-   if (next === 0) continue
-   if (next === 217) return true
-   if (next >= 208 && next <= 215) continue
-   return false
-  }
-  return false
- }
- return false
-}
-
 export function inspectMedia(bytes, name, declared = '') {
  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > VIDEO_LIMIT) throw mediaIssue('Choose a complete image or MP4 video up to 4 MB.', 413)
  let mime
  if (bytes.length >= 33 && [137,80,78,71,13,10,26,10].every((value, index) => bytes[index] === value)) mime = 'image/png'
- else if (completeJpeg(bytes)) mime = 'image/jpeg'
+ else if (jpegLayout(bytes)) mime = 'image/jpeg'
  else if (bytes.length >= 20 && ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 4) === 'WEBP') {
   if (new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4, true) + 8 !== bytes.length) throw mediaIssue('This WebP file is incomplete or corrupt.')
   mime = 'image/webp'
@@ -79,8 +48,21 @@ export async function readBounded(request, limit) {
  return bytes
 }
 const digest = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('')
+const encode64 = bytes => {
+ if (bytes.toBase64) return bytes.toBase64()
+ let binary = ''
+ for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192))
+ return btoa(binary)
+}
+const fileName = name => {
+ if (typeof name !== 'string' || name.length > 512) throw mediaIssue('Invalid file name.')
+ const clean = name.normalize('NFKC').replace(/[\u0000-\u001f\u007f/\\]/g, '_')
+ const extension = clean.match(/\.[a-z0-9]{1,5}$/i)?.[0] || ''
+ return clean.slice(0, clean.length - extension.length).slice(0, 150) + extension
+}
 async function call(client, name, args = {}, prefix = 'room_chat_') {
- const { data, error } = await client.rpc(`${prefix}${name}`, args)
+ const query = client.rpc(`${prefix}${name}`, args)
+ const { data, error } = await (query.abortSignal ? query.abortSignal(AbortSignal.timeout(12_000)) : query)
  if (error) {
   const status = error.code === '42501' ? 403 : ['P0001', '54000'].includes(error.code) ? 429 : error.code === '23505' ? 409 : ['22023', '23514'].includes(error.code) ? 400 : 503
   throw mediaIssue(status === 403 ? 'File or room unavailable.' : status === 429 ? 'Upload limit reached. Please try again later.' : status === 409 ? 'This upload ID was already used for another file.' : status === 400 ? 'This file is no longer available.' : 'The file service is temporarily unavailable.', status)
@@ -96,12 +78,101 @@ function checkedPath(file, roomId = null) {
 // Storage is reached only after the database verifies the account and current
 // room membership. Only regenerated bytes are stored; original uploads live in
 // request memory. Decoders/transcoders are injected by the hosting adapter.
-export function createRoomFilesHandler({ userClient, admin, sanitizeImage, sanitizeVideo = undefined }) {
+export function createRoomFilesHandler({ userClient, admin, sanitizeImage, sanitizeVideo = undefined, prepareImage = undefined }) {
+ let finishing = 0
+ async function putImmutable(path, bytes, mime, hash) {
+  const bucket = admin.storage.from(BUCKET)
+  const uploaded = await bucket.upload(path, bytes, { contentType: mime, cacheControl: '0', upsert: false })
+  if (!uploaded.error && uuid.test(uploaded.data?.id || '')) return uploaded.data.id
+  if (uploaded.error && String(uploaded.error.statusCode) !== '409' && !/already exists|duplicate/i.test(uploaded.error.message || '')) {
+   throw mediaIssue('The upload failed. Please retry.', 503)
+  }
+  const identity = await bucket.info(path)
+  const stored = await bucket.download(path)
+  if (identity.error || !uuid.test(identity.data?.id || '') || stored.error || stored.data?.size !== bytes.length
+   || await digest(new Uint8Array(await stored.data.arrayBuffer())) !== hash) {
+   throw mediaIssue('The existing upload did not match. Remove it and select the file again.', 409)
+  }
+  return identity.data.id
+ }
+ async function finishUpload(client, roomId, uploadId) {
+  if (finishing >= 2) throw mediaIssue('Media processing is busy. Please retry.', 429)
+  finishing++
+  let token
+  try {
+   const claim = await call(client, 'media_claim_upload', { p_room_id: roomId, p_upload_id: uploadId })
+   if (claim.state === 'ready' || claim.state === 'attached') return claim
+   token = assertUuid(claim.token)
+   // Postgres emits base64 line breaks. The staged bytes have a checked limit
+   // and an immutable digest, independently of the decoder and output checks.
+   if (typeof claim.bytes !== 'string' || claim.bytes.length > 5_700_000) throw mediaIssue('Invalid upload payload.', 413)
+   const original = Uint8Array.from(atob(claim.bytes), character => character.charCodeAt(0))
+   if (original.length !== claim.size || await digest(original) !== claim.sha256) throw mediaIssue('The upload is incomplete.')
+   const mime = inspectMedia(original, claim.name, claim.mime)
+   let bytes = original, thumbnail
+   if (mime === 'video/mp4') {
+    if (!sanitizeVideo) throw mediaIssue('Video sanitization is unavailable on this server.', 415)
+    const clean = await sanitizeVideo(original, mime)
+    bytes = clean.bytes
+    inspectMedia(bytes, claim.name, mime)
+   } else {
+    if (mime === 'image/jpeg' && jpegLayout(original)?.end !== original.length)
+     throw mediaIssue('This JPEG contains data after the image. Select the optimized option.', 415)
+    if (claim.mode === 'optimized') {
+     let stripped
+     try { stripped = stripOptimizedMetadata(original, mime) } catch { throw mediaIssue('Invalid optimized image.', 415) }
+     if (original.length > 512000 || stripped !== original) throw mediaIssue('Invalid optimized image.', 415)
+    }
+    thumbnail = await prepareImage(original, mime, { optimized: claim.mode === 'optimized' })
+    inspectMedia(thumbnail.bytes, 'thumbnail.webp', 'image/webp')
+   }
+   const hash = bytes === original ? claim.sha256 : await digest(bytes)
+   const thumbnailHash = thumbnail ? await digest(thumbnail.bytes) : null
+   const prepared = await call(admin, 'media_prepare', {
+    p_upload_id: uploadId, p_token: token, p_size: bytes.length, p_sha256: hash,
+    p_thumb_size: thumbnail?.bytes.length ?? null, p_thumb_sha256: thumbnailHash,
+    p_width: thumbnail?.width ?? null, p_height: thumbnail?.height ?? null,
+   })
+   const base = `${roomId}/${uploadId}`.toLowerCase()
+   const extension = claim.name.split('.').at(-1).toLowerCase()
+   if (prepared?.path !== `${base}.${extension}` || prepared?.thumbnail_path !== (thumbnail ? `${base}.thumb.webp` : null))
+    throw mediaIssue('Invalid file reservation.', 503)
+   const identity = await putImmutable(prepared.path, bytes, mime, hash)
+   const thumbnailId = thumbnail ? await putImmutable(prepared.thumbnail_path, thumbnail.bytes, 'image/webp', thumbnailHash) : null
+   return await call(admin, 'media_complete', { p_upload_id: uploadId, p_token: token, p_file_id: identity, p_thumbnail_id: thumbnailId })
+  } catch (error) {
+   if (token) await call(admin, 'media_release', { p_upload_id: uploadId, p_token: token }).catch(() => {})
+   throw error
+  } finally { finishing-- }
+ }
+
+ async function runMediaCleanup(step) {
+  if (step === 'inventory') return call(admin, 'media_scan_inventory')
+  if (step === 'verify') return call(admin, 'media_verify')
+  if (step !== 'remove') throw mediaIssue('Unknown media cleanup step.')
+  const ids = await call(admin, 'media_removal_candidates')
+  if (!Array.isArray(ids) || ids.length > 10 || ids.some(id => !/^\d{1,19}$/.test(id))) throw mediaIssue('Invalid cleanup batch.', 503)
+  const outcomes = []
+  for (const id of ids) {
+   const claim = await call(admin, 'media_removal_claim', { p_id: id })
+   if (!claim) continue
+   if (claim.bucket !== BUCKET) throw mediaIssue('Invalid cleanup bucket.', 503)
+   const path = checkedPath(claim)
+   const token = assertUuid(claim.token)
+   const objectId = assertUuid(claim.object_id)
+   const result = await admin.storage.from(BUCKET).remove([path]).catch(() => null)
+   const ack = !result?.error && Array.isArray(result?.data)
+    && result.data.some(object => object.name === path && object.id === objectId)
+   outcomes.push(await call(admin, 'media_removal_record', { p_token: token, p_ack: ack }))
+  }
+  return { outcomes }
+ }
+
  async function rejectFile(file) {
   // Queue first: failure or process termination during physical removal leaves
   // a durable cleanup entry. A corrupt file stops being downloadable at once.
   await call(admin, 'file_reject', { p_id: file.id })
-  await admin.storage.from(BUCKET).remove([checkedPath(file)])
+  if (!file.managed) await admin.storage.from(BUCKET).remove([checkedPath(file)])
  }
  return async request => {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
@@ -113,12 +184,22 @@ export function createRoomFilesHandler({ userClient, admin, sanitizeImage, sanit
    if (multipart) {
     let form
     try { form = await new Response(raw, { headers: { 'Content-Type': request.headers.get('content-type') } }).formData() } catch { throw mediaIssue('The file upload is incomplete.') }
-    const file = form.get('file'), roomId = assertUuid(form.get('room_id')), clientId = assertUuid(form.get('client_id'))
+    const file = form.get('file'), roomId = assertUuid(form.get('room_id'))
     if (!file || typeof file === 'string') throw mediaIssue('Choose an image or MP4 file.')
     const client = userClient(request)
+    if (form.has('upload_id')) {
+     const position = form.get('offset')
+     if (!prepareImage || !file.size || file.size > PART_SIZE || typeof position !== 'string' || !/^\d{1,7}$/.test(position))
+      throw mediaIssue('Invalid upload part.')
+     return json(await call(client, 'media_append', {
+      p_room_id: roomId, p_upload_id: assertUuid(form.get('upload_id')), p_offset: Number(position),
+      p_bytes: encode64(new Uint8Array(await file.arrayBuffer())),
+     }))
+    }
+    const clientId = assertUuid(form.get('client_id'))
     await call(client, 'file_authorize', { p_room_id: roomId })
     const original = new Uint8Array(await file.arrayBuffer())
-    const originalName = file.name.normalize('NFKC').replace(/[\u0000-\u001f\u007f/\\]/g, '_').slice(0, 160)
+    const originalName = fileName(file.name)
     const mime = inspectMedia(original, originalName, file.type)
     const sanitize = mime === 'video/mp4' ? sanitizeVideo : sanitizeImage
     if (!sanitize) throw mediaIssue(mime === 'video/mp4' ? 'Video sanitization is unavailable on this server.' : 'Image sanitization is unavailable on this server.', 415)
@@ -152,11 +233,13 @@ export function createRoomFilesHandler({ userClient, admin, sanitizeImage, sanit
    let body
    try { body = JSON.parse(new TextDecoder().decode(raw)) } catch { throw mediaIssue('Invalid request.') }
    if (!body || typeof body !== 'object' || Array.isArray(body)) throw mediaIssue('Invalid request.')
-   if (body.action === 'cleanup') {
+   if (body.action === 'cleanup' || body.action === 'media_cleanup') {
     const key = request.headers.get('x-cleanup-key') || ''
     if (!/^[a-f0-9]{64}$/.test(key) || !await call(admin, 'cleanup_key_valid', { p_key: key }, 'support_chat_')) throw mediaIssue('Not authorized.', 403)
+    if (body.action === 'media_cleanup') return json(await runMediaCleanup(body.step))
     const batch = await call(admin, 'cleanup_batch'), paths = batch?.paths || []
-    if (!Array.isArray(paths) || paths.length > 100 || paths.some(path => typeof path !== 'string' || !pathPattern.test(path))) throw mediaIssue('Invalid cleanup batch.', 503)
+    if (!Array.isArray(paths) || paths.length > 100
+     || paths.some(path => typeof path !== 'string' || !pathPattern.test(path) || path.endsWith('.thumb.webp'))) throw mediaIssue('Invalid cleanup batch.', 503)
     if (paths.length) {
      const { error } = await admin.storage.from(BUCKET).remove(paths)
      if (error) throw mediaIssue('Storage cleanup will retry.', 503)
@@ -165,18 +248,40 @@ export function createRoomFilesHandler({ userClient, admin, sanitizeImage, sanit
     return json({ files_deleted: paths.length })
    }
    if (!/^Bearer \S+$/i.test(request.headers.get('authorization') || '')) throw mediaIssue('Sign in to access files.', 401)
-   const roomId = assertUuid(body.room_id), fileId = assertUuid(body.file_id)
+   const roomId = assertUuid(body.room_id)
    const client = userClient(request)
+   if (body.action === 'media_begin') {
+    if (!prepareImage) throw mediaIssue('Durable uploads require the native file service.', 503)
+    return json(await call(client, 'media_begin', {
+     p_room_id: roomId, p_client_id: assertUuid(body.client_id), p_name: fileName(body.name),
+     p_mime: body.mime, p_mode: body.mode, p_size: body.size, p_sha256: body.sha256,
+    }))
+   }
+   if (body.action === 'media_finalize') {
+    if (!prepareImage) throw mediaIssue('Durable uploads require the native file service.', 503)
+    return json(await finishUpload(client, roomId, assertUuid(body.upload_id)))
+   }
+   if (body.action === 'media_cancel') {
+    await call(client, 'media_cancel', {
+     p_room_id: roomId, p_upload_id: body.upload_id == null ? null : assertUuid(body.upload_id),
+     p_client_id: body.client_id == null ? null : assertUuid(body.client_id),
+    })
+    return json({ ok: true })
+   }
+   const fileId = assertUuid(body.file_id)
    if (body.action === 'discard') {
     await call(client, 'file_discard', { p_room_id: roomId, p_file: fileId })
     return json({ ok: true })
    }
-   if (body.action !== 'download') throw mediaIssue('Unknown action.')
-   const file = await call(client, 'file_download', { p_room_id: roomId, p_file: fileId })
+   if (!['download', 'thumbnail'].includes(body.action)) throw mediaIssue('Unknown action.')
+   const file = body.action === 'thumbnail'
+    ? await call(client, 'media_download', { p_room_id: roomId, p_file: fileId, p_thumbnail: true })
+    : await call(client, 'file_download', { p_room_id: roomId, p_file: fileId })
    checkedPath(file, roomId)
    const { data, error } = await admin.storage.from(BUCKET).download(file.path)
    if (error || !data) throw mediaIssue('File unavailable.', 404)
    if (!extensions[file.mime] || data.size !== file.size || await digest(new Uint8Array(await data.arrayBuffer())) !== file.sha256) {
+    if (body.action === 'thumbnail') throw mediaIssue('This preview failed verification.', 410)
     await rejectFile(file)
     throw mediaIssue('This file failed verification and was removed.', 410)
    }

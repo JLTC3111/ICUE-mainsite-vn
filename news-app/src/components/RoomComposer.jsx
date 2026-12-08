@@ -7,7 +7,7 @@ import { ALargeSmall, ArrowUp, Baseline, Eraser, IndentDecrease, IndentIncrease,
 import { RoomSticker } from './RoomMessage'
 import RoomQuote from './RoomQuote'
 import { EMPTY_ROOM_DOCUMENT, ROOM_FONT_SIZES, ROOM_LIST_DEPTH, ROOM_STICKERS, ROOM_TEXT_COLORS, ROOM_TEXT_COLOR_NAMES, normalizeRoomDocument, roomDocumentHasContent, roomDocumentText } from '../lib/roomDocument'
-import { discardRoomFile, uploadRoomFile, validateRoomFile } from '../lib/roomChat'
+import { LocalAttachment } from './RoomMedia'
 
 const FORMATTING_KEY = 'icue.room.formatting'
 const SIZES = [['small', ROOM_FONT_SIZES.small], ['normal', null], ['large', ROOM_FONT_SIZES.large], ['huge', ROOM_FONT_SIZES.huge]]
@@ -39,13 +39,14 @@ const listDepth = editor => {
   return depth
 }
 
-export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, labels, archived, editing = false, onCancel, quote, onClearQuote, direct, onTyping }) {
-  const [stickersOpen, setStickersOpen] = useState(false), [upload, setUpload] = useState(null), [error, setError] = useState('')
+export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, labels, archived, editing = false, onCancel, quote, onClearQuote, direct, onTyping, attachments, locale }) {
+  const [stickersOpen, setStickersOpen] = useState(false), [error, setError] = useState('')
   const [formatting, setFormatting] = useState(formattingPreference), [expanded, setExpanded] = useState(false), [menu, setMenu] = useState(null)
-  const fileInput = useRef(null), uploadController = useRef(null), alive = useRef(true)
+  const fileInput = useRef(null), originalInput = useRef(null)
+  const files = attachments?.items(roomId) || []
+  const upload = !editing && (attachments?.loading(roomId) || files.some(item => item.state !== 'uploaded'))
   const latest = useRef({ draft, onDraft, onSend, sending, archived, upload, editing, onTyping })
   useEffect(() => { latest.current = { draft, onDraft, onSend, sending, archived, upload, editing, onTyping } }, [draft, onDraft, onSend, sending, archived, upload, editing, onTyping])
-  useEffect(() => { alive.current = true; return () => { alive.current = false; uploadController.current?.abort() } }, [])
   useEffect(() => {
     if (!menu) return undefined
     const close = event => { if (!event.target?.closest?.('.room-composer__menu-anchor')) setMenu(null) }
@@ -97,40 +98,19 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
     if (JSON.stringify(editor.getJSON()) !== JSON.stringify(draft.document || EMPTY_ROOM_DOCUMENT)) editor.commands.setContent(draft.document || EMPTY_ROOM_DOCUMENT, { emitUpdate: false })
   }, [editor, draft.document])
 
-  async function chooseFiles(event) {
-    const files = [...event.target.files]
+  function chooseFiles(event, original) {
+    const selected = [...event.target.files]
     event.target.value = ''
-    if (editing || upload || pending || archived || files.length === 0) return
-    if (files.length + (draft.files?.length || 0) > 5) { setError('maxFiles'); return }
-    for (const file of files) { try { validateRoomFile(file) } catch { setError('badFile'); return } }
+    if (editing || pending || sending || archived || selected.length === 0) return
+    if (selected.length + files.length > 5) { setError('maxFiles'); return }
     setError('')
-    const controller = new AbortController()
-    uploadController.current = controller
-    for (const file of files) {
-      if (controller.signal.aborted) break
-      setUpload(file.name)
-      try {
-        const ready = await uploadRoomFile(roomId, file, crypto.randomUUID(), { signal: controller.signal })
-        if (!alive.current || controller.signal.aborted) { void discardRoomFile(roomId, ready.id).catch(() => {}); break }
-        const current = latest.current
-        current.draft = { ...current.draft, files: [...(current.draft.files || []), ready] }
-        current.onDraft(current.draft)
-      } catch { if (alive.current && !controller.signal.aborted) setError('badFile'); break }
-    }
-    if (alive.current) setUpload(null)
-  }
-  async function removeFile(file) {
-    if (pending || sending) return
-    try {
-      await discardRoomFile(roomId, file.id)
-      if (alive.current) onDraft({ ...latest.current.draft, files: latest.current.draft.files.filter(item => item.id !== file.id) })
-    } catch { if (alive.current) setError('error') }
+    attachments?.add(roomId, selected, original)
   }
   const length = roomDocumentText(draft.document).length
   const canSend = editing
     ? !sending && length <= 4000 && (roomDocumentHasContent(draft.document) || draft.stickers?.length)
     : !archived && !upload && !sending && length <= 4000 &&
-      (pending || ((draft.replyToId == null || quote) && (roomDocumentHasContent(draft.document) || draft.sticker || draft.files?.length)))
+      (pending || ((draft.replyToId == null || quote) && (roomDocumentHasContent(draft.document) || draft.sticker || files.length)))
   const submitLabel = editing ? (sending ? labels.sending : labels.saveEdit) : sending ? labels.sending : pending ? labels.retry : labels.send
   const locked = !editor || Boolean(pending || sending || archived)
   const run = command => { if (editor) command(editor.chain().focus()).run(); setMenu(null) }
@@ -157,14 +137,28 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
     {stickersOpen && <div className="room-composer__stickers" role="group" aria-label={labels.stickers}>{ROOM_STICKERS.map(name => <button type="button" key={name} onClick={() => { onDraft(editing ? { ...draft, stickers: [...(draft.stickers || []), name] } : { ...draft, sticker: name }); setStickersOpen(false) }} aria-label={labels[name]}><RoomSticker name={name} label={labels[name]} /></button>)}</div>}
     {draft.sticker && !editing && <div className="room-composer__sticker"><RoomSticker name={draft.sticker} label={labels[draft.sticker]} /><button type="button" aria-label={labels.remove} disabled={Boolean(pending || sending || archived)} onClick={() => onDraft({ ...draft, sticker: null })}><X size={16} aria-hidden="true" /></button></div>}
     {editing && draft.stickers?.map((name, index) => <div className="room-composer__sticker" key={`${name}-${index}`}><RoomSticker name={name} label={labels[name]} /><button type="button" aria-label={labels.remove} disabled={Boolean(sending)} onClick={() => onDraft({ ...draft, stickers: draft.stickers.filter((_, item) => item !== index) })}><X size={16} aria-hidden="true" /></button></div>)}
-    {!editing && draft.files?.length > 0 && <div className="room-composer__files">{draft.files.map(file => <span key={file.id}><span>{file.name}</span><button type="button" disabled={Boolean(pending || sending || archived)} aria-label={`${labels.remove}: ${file.name}`} onClick={() => removeFile(file)}><X size={14} aria-hidden="true" /></button></span>)}</div>}
-    {!editing && upload && <div className="room-composer__upload" role="status"><span>{labels.uploading}: {upload}</span><button type="button" onClick={() => uploadController.current?.abort()}>{labels.cancelUpload}</button></div>}
+    {!editing && files.length > 0 && <ul className="room-media-drafts" aria-label={labels.attach}>
+      {files.map(item => <LocalAttachment key={item.id} item={item} roomId={roomId} attachments={attachments}
+        labels={labels} locale={locale} locked={Boolean(pending || sending || archived)} />)}
+    </ul>}
     <div className="room-composer__row">
       <div className="room-composer__editor"><EditorContent editor={editor} /></div>
       <div className="room-composer__toolbar" role="group" aria-label={labels.composerActions}>
         <button type="button" aria-label={labels.stickers} title={labels.stickers} aria-expanded={stickersOpen} disabled={Boolean(pending || sending || archived)} onClick={() => setStickersOpen(value => !value)}><Smile size={19} aria-hidden="true" /></button>
-        {!editing && <button type="button" aria-label={labels.attach} title={labels.files} disabled={Boolean(upload || pending || sending || archived || draft.files?.length >= 5)} onClick={() => fileInput.current?.click()}><Paperclip size={19} aria-hidden="true" /></button>}
-        {!editing && <input ref={fileInput} type="file" accept=".png,.jpg,.jpeg,.webp,.mp4" multiple hidden onChange={chooseFiles} />}
+        {!editing && <div className="room-composer__menu-anchor">
+          <button type="button" aria-label={labels.attach} title={labels.attach} aria-expanded={menu === 'media'}
+            disabled={Boolean(pending || sending || archived || files.length >= 5)} onClick={() => setMenu(menu === 'media' ? null : 'media')}>
+            <Paperclip size={19} aria-hidden="true" />
+          </button>
+          {menu === 'media' && <div className="room-composer__menu room-composer__media-menu" role="group" aria-label={labels.attach}>
+            <button type="button" onClick={() => { setMenu(null); fileInput.current?.click() }}>{labels.mediaChoose}</button>
+            <button type="button" aria-describedby={`room-media-original-${roomId}`}
+              onClick={() => { setMenu(null); originalInput.current?.click() }}>{labels.mediaOriginal}</button>
+            <small id={`room-media-original-${roomId}`}>{labels.mediaOriginalHint}</small>
+          </div>}
+          <input ref={fileInput} type="file" name="room-media" accept=".png,.jpg,.jpeg,.webp,.mp4" multiple hidden onChange={event => chooseFiles(event, false)} />
+          <input ref={originalInput} type="file" name="room-original" accept=".png,.jpg,.jpeg,.webp" multiple hidden onChange={event => chooseFiles(event, true)} />
+        </div>}
         <button type="button" className="room-composer__format-toggle" aria-label={labels.formatting} title={formatHint} aria-pressed={formatting} aria-controls={formatting ? `room-format-${roomId}${editing ? '-edit' : ''}` : undefined} onClick={toggleFormatting}><Type size={19} aria-hidden="true" /></button>
         {editing && <button type="button" aria-label={labels.cancel} title={labels.cancel} onClick={onCancel} disabled={Boolean(sending)}><X size={19} aria-hidden="true" /></button>}
         <button className="room-chat__primary room-composer__send" type="submit" disabled={!canSend} aria-label={submitLabel} title={pending ? submitLabel : labels.keyboard}><ArrowUp size={20} aria-hidden="true" /><span>{submitLabel}</span></button>

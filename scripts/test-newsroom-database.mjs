@@ -51,17 +51,28 @@ try {
               gen_random_uuid(), '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Legacy DM"}]}]}');
           `)
         }
+        if (name.includes('room_chat_media_lifecycle')) {
+          sql(database, `
+            insert into icue_rooms.files(id,room_id,user_id,client_id,message_id,name,mime,size,sha256,path,state)
+              select '00000000-0000-4000-8000-000000000095', room_id, user_id, gen_random_uuid(), id,
+                'legacy.png', 'image/png', 37, repeat('a',64), room_id::text || '/00000000-0000-4000-8000-000000000095.png', 'ready'
+              from icue_rooms.messages where user_id = '00000000-0000-4000-8000-000000000096';
+          `)
+        }
         sql(database, file(`migrations/${name}`))
       }
       sql(database, `do $$ begin assert (select full_name is null and display_name='Author' from public.profiles where id='00000000-0000-4000-8000-000000000099'), 'legacy email fallback was not repaired'; end $$;`)
       sql(database, `
         set role authenticated;
         select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000097',false);
-        do $$ declare s jsonb; begin
+        do $$ declare s jsonb; f jsonb; begin
           s := public.room_chat_dm_sync((public.room_chat_direct('00000000-0000-4000-8000-000000000096')->'room'->>'id')::uuid);
           assert s->'state'->>'unread_count' = '1' and s->'state'->>'last_read_id' = '0';
           assert s->'messages'->0->'document'->'content'->0->'content'->0->>'text' = 'Legacy DM';
           assert s->'messages'->0->>'id' = s->'state'->>'first_unread_id';
+          assert s->'messages'->0->'files'->0->>'name' = 'legacy.png';
+          f := public.room_chat_file_download((s->'state'->>'room_id')::uuid, '00000000-0000-4000-8000-000000000095');
+          assert f->>'sha256' = repeat('a',64) and not (f ? 'managed');
         end $$;
       `)
     }
