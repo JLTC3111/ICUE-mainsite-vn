@@ -39,12 +39,12 @@ const listDepth = editor => {
   return depth
 }
 
-export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, labels, archived, editing = false, onCancel, quote, onClearQuote }) {
+export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, labels, archived, editing = false, onCancel, quote, onClearQuote, direct, onTyping }) {
   const [stickersOpen, setStickersOpen] = useState(false), [upload, setUpload] = useState(null), [error, setError] = useState('')
   const [formatting, setFormatting] = useState(formattingPreference), [expanded, setExpanded] = useState(false), [menu, setMenu] = useState(null)
   const fileInput = useRef(null), uploadController = useRef(null), alive = useRef(true)
-  const latest = useRef({ draft, onDraft, onSend, sending, archived, upload, editing })
-  useEffect(() => { latest.current = { draft, onDraft, onSend, sending, archived, upload, editing } }, [draft, onDraft, onSend, sending, archived, upload, editing])
+  const latest = useRef({ draft, onDraft, onSend, sending, archived, upload, editing, onTyping })
+  useEffect(() => { latest.current = { draft, onDraft, onSend, sending, archived, upload, editing, onTyping } }, [draft, onDraft, onSend, sending, archived, upload, editing, onTyping])
   useEffect(() => { alive.current = true; return () => { alive.current = false; uploadController.current?.abort() } }, [])
   useEffect(() => {
     if (!menu) return undefined
@@ -61,8 +61,13 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
     shouldRerenderOnTransaction: true,
     onUpdate: ({ editor }) => {
       const document = editor.getJSON()
-      latest.current.draft = { ...latest.current.draft, document }
-      latest.current.onDraft(latest.current.draft)
+      const active = latest.current
+      if (active.onTyping && !active.sending && !active.draft.pending) {
+        const text = roomDocumentText(document)
+        if (text !== roomDocumentText(active.draft.document)) active.onTyping(Boolean(text.trim()))
+      }
+      active.draft = { ...active.draft, document }
+      active.onDraft(active.draft)
       try { normalizeRoomDocument(document); setError('') }
       catch (cause) { setError(cause?.message === 'ROOM_LENGTH' ? 'tooLong' : 'tooComplex') }
     },
@@ -141,7 +146,9 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
   const marks = [['bold', <b key="b">B</b>], ['italic', <i key="i">I</i>], ['underline', <u key="u">U</u>], ['strike', <s key="s">S</s>]]
   return <form className={`room-composer${expanded ? ' room-composer--expanded' : ''}`} onSubmit={event => { event.preventDefault(); if (canSend) onSend() }}
     onKeyDown={event => { if (isShortcut(event)) { event.preventDefault(); toggleFormatting() } else if (event.key === 'Escape' && menu) { event.stopPropagation(); setMenu(null) } }}>
-    {pending && !sending && <p className="room-composer__pending" role="status">{labels.failed}</p>}
+    {pending && (direct || !sending) && <p className="room-composer__pending" data-state={direct ? sending ? 'sending' : 'failed' : undefined} role="status">
+      {sending ? labels.sending : direct ? labels.dmSendFailed : labels.failed}
+    </p>}
     {error && <p className="room-chat__error" role="alert">{labels[error]} <button type="button" onClick={() => setError('')}>{labels.close}</button></p>}
     {draft.replyToId != null && !editing && <div className="room-composer__quote" role="group" aria-label={labels.replyingTo}>
       <RoomQuote quote={quote} labels={labels} />

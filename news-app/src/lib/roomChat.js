@@ -23,6 +23,34 @@ export function subscribeRoomActivity(roomId, refresh) {
   return () => { void supabase.removeChannel(channel) }
 }
 
+const closingDmChannels = new Map()
+
+export function subscribeDirectInbox(userId, { onState, onSignal, onConnected }) {
+  if (!supabase.channel) return undefined
+  let channel, closed = false
+  const join = () => {
+    if (closed) return
+    channel = supabase.channel(`icue-dm:${userId}`, { config: { private: true } })
+    for (const event of ['INSERT', 'UPDATE']) {
+      channel.on('postgres_changes', {
+        event, schema: 'public', table: 'room_chat_dm_state', filter: `user_id=eq.${userId}`,
+      }, ({ new: state }) => { if (!closed) onState(state) })
+    }
+    channel.on('broadcast', { event: 'dm_signal' }, ({ payload }) => { if (!closed) onSignal(payload) })
+    channel.subscribe(status => { if (!closed) onConnected(status === 'SUBSCRIBED') })
+  }
+  const closing = closingDmChannels.get(userId)
+  if (closing) void closing.then(join)
+  else join()
+  return () => {
+    closed = true
+    if (!channel) return
+    const leaving = supabase.removeChannel(channel).catch(() => {})
+    closingDmChannels.set(userId, leaving)
+    void leaving.then(() => { if (closingDmChannels.get(userId) === leaving) closingDmChannels.delete(userId) })
+  }
+}
+
 export function validateRoomFile(file) {
   const extension = file?.name?.split('.').at(-1)?.toLowerCase()
   const mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', mp4: 'video/mp4' }[extension]

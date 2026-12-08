@@ -11,7 +11,7 @@ function readPosition(view) {
   return { top, id: anchor?.dataset.roomMessage, offset: anchor?.getBoundingClientRect().top - edge }
 }
 
-export default function useRoomScroll(roomId, messages, visible, jump) {
+export default function useRoomScroll(roomId, messages, visible, jump, firstUnread) {
   const viewRef = useRef(null), positions = useRef(new Map()), handledJump = useRef(null)
   const remember = useCallback(event => {
     if (roomId && visible) positions.current.set(roomId, readPosition(event.currentTarget))
@@ -26,6 +26,9 @@ export default function useRoomScroll(roomId, messages, visible, jump) {
       handledJump.current = jump
       view.scrollTop += target.getBoundingClientRect().top - view.getBoundingClientRect().top - 16
       target.focus({ preventScroll: true })
+    } else if (!position && firstUnread != null) {
+      const anchor = findMessage(view, firstUnread)
+      view.scrollTop = anchor ? view.scrollTop + anchor.getBoundingClientRect().top - view.getBoundingClientRect().top - 32 : 0
     } else if (!position || position.pinned) {
       view.scrollTop = view.scrollHeight
     } else {
@@ -35,7 +38,7 @@ export default function useRoomScroll(roomId, messages, visible, jump) {
         : position.top
     }
     positions.current.set(roomId, readPosition(view))
-  }, [roomId, messages, visible, jump])
+  }, [roomId, messages, visible, jump, firstUnread])
 
   useEffect(() => {
     const view = viewRef.current

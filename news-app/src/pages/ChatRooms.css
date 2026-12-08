@@ -96,6 +96,14 @@
 .room-chat__presence { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--room-muted); }
 .room-chat__presence[data-status='available'] { background: var(--room-available); }
 .room-chat__presence[data-status='busy'] { background: var(--room-busy); }
+.room-chat__presence[data-status='online'] { background: var(--room-available); }
+.room-chat__presence[data-status='unknown'] { background: transparent; border: 1px dashed var(--room-muted); }
+.room-chat__dm-name { flex: 1; min-width: 0; }
+.room-chat__unread-badge {
+  flex: none; display: inline-grid; place-items: center; min-width: 23px; min-height: 21px;
+  padding: 0 5px; border-radius: 12px; background: var(--room-accent); color: var(--room-on-accent);
+  font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; animation: room-dm-appear .16s ease-out;
+}
 
 .room-chat__resize { position: absolute; inset-block: 0; left: calc(var(--room-sidebar, 260px) - 5px); z-index: 4; width: 10px; background: transparent; cursor: col-resize; touch-action: none; }
 .room-chat__resize::after { content: ''; position: absolute; top: calc(50% - 18px); left: 3px; width: 4px; height: 36px; border-radius: 4px; background: var(--room-border); }
@@ -130,13 +138,21 @@
 .room-chat__thread-title { min-width: 0; flex: 1; }
 .room-chat__thread-heading h2 { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
 .room-chat__thread-heading small { display: block; margin-top: 2px; color: var(--room-muted); font-size: 11px; }
+.room-chat__thread-heading .room-chat__dm-status { display: flex; align-items: center; gap: 5px; }
+.room-chat__dm-status .room-chat__presence { width: 7px; height: 7px; }
 .room-chat__read-only, .room-chat__jump-error { flex: none; margin: 0; padding: 8px 14px; font-size: 12px; color: var(--room-muted); background: var(--room-soft); border-block: 1px solid var(--room-border); }
 .room-chat__jump-error { display: flex; align-items: center; justify-content: space-between; }
 .room-chat__jump-error button { display: grid; place-items: center; border: 0; background: transparent; padding: 3px; }
 .room-chat__messages { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; }
 .room-chat__messages > * { flex-shrink: 0; }
 .room-chat__messages:focus-visible { outline-offset: -3px; }
-.room-message { align-self: flex-start; width: fit-content; max-width: min(90%, 650px); }
+.room-chat__unread { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; color: var(--room-link); font-size: 11px; font-weight: 650; }
+.room-chat__unread::before, .room-chat__unread::after { content: ''; flex: 1; height: 1px; background: var(--room-border); }
+.room-chat__typing { flex: none; min-height: 19px; padding: 0 12px; color: var(--room-muted); font-size: 11px; line-height: 19px; }
+.room-chat__typing > span { display: inline-flex; align-items: center; gap: 6px; animation: room-dm-appear .16s ease-out; }
+.room-chat__typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--room-link); animation: room-dm-typing 1.3s ease-in-out infinite; }
+.room-message { position: relative; align-self: flex-start; width: fit-content; max-width: min(90%, 650px); }
+.room-message__read-target { position: absolute; inset-inline-start: 0; width: 2px; height: 18px; pointer-events: none; }
 .room-message:focus { outline: 2px solid var(--room-focus); outline-offset: 4px; border-radius: 6px; }
 .room-message:has(.room-composer) { width: min(100%, 560px); max-width: 100%; }
 .room-message--self { align-self: flex-end; }
@@ -144,6 +160,8 @@
 .room-message > header > strong { color: var(--room-ink); font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
 .room-message__realname { overflow-wrap: anywhere; }
 .room-message--self > header { justify-content: flex-end; }
+.room-message__receipt { display: inline-flex; align-items: center; align-self: center; gap: 3px; }
+.room-message__receipt[data-state='read'] { color: var(--room-link); animation: room-dm-appear .16s ease-out; }
 .room-message__body { padding: 7px 10px; background: var(--room-soft); border: 1px solid var(--room-border); border-radius: 4px 11px 11px; min-width: 44px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
 .room-message--self .room-message__body { background: var(--room-own); border-color: var(--room-own-border); border-radius: 11px 4px 11px 11px; }
 .room-message__body > p { margin: 0; min-height: 1em; }
@@ -235,6 +253,8 @@
 .room-composer__sticker { display: inline-flex; align-items: flex-start; padding: 2px; }
 .room-composer__sticker .room-sticker { width: 42px; height: 42px; }
 .room-composer__pending { background: var(--room-warning); padding: 5px 7px; border-radius: 6px; margin: 0 0 5px; font-size: 11px; }
+.room-composer__pending[data-state='sending'] { background: var(--room-soft); color: var(--room-muted); }
+.room-composer__pending[data-state='failed'] { background: var(--room-danger-bg); color: var(--room-danger); }
 .room-composer__count { display: block; margin-top: 3px; color: var(--room-muted); font-size: 10px; text-align: end; }
 .room-sticker { display: block; overflow: visible; flex: none; }
 .room-sticker__motion { transform-origin: 40px 50px; animation: room-sticker-bounce 2s ease-in-out infinite; }
@@ -289,6 +309,8 @@
 @keyframes room-sticker-wave { 0%,65%,100% { transform:rotate(0deg) } 15%,40% { transform:rotate(12deg) } 27%,52% { transform:rotate(-9deg) } }
 @keyframes room-sticker-heart { 0%,50%,100% { transform:scale(1) } 15%,35% { transform:scale(1.1) } 25%,45% { transform:scale(1.03) } }
 @keyframes room-sticker-bounce { 0%,65%,100% { transform:translateY(0) rotate(0deg) } 20% { transform:translateY(-4px) rotate(-5deg) } 40% { transform:translateY(-1px) rotate(4deg) } }
+@keyframes room-dm-appear { from { opacity: .55; } to { opacity: 1; } }
+@keyframes room-dm-typing { 0%,100% { opacity: .5; } 50% { opacity: 1; } }
 @container room-thread (max-width: 440px) {
   .room-composer__send span { display: none; }
   .room-chat .room-composer__send { padding-inline: 5px; }
@@ -316,5 +338,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .room-sticker__motion { animation: none; }
+  .room-chat__unread-badge, .room-chat__typing > span, .room-chat__typing i, .room-message__receipt[data-state='read'] { animation: none; }
   .room-chat__identity > button svg { transition: none; }
 }

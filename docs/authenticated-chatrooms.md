@@ -69,8 +69,17 @@ directory. Customers cannot start, receive or see direct messages.
 - Messages, edits, uploads and downloads go through the same checked RPCs and
   media pipeline as rooms. Messages are protected by server-side access
   checks, not end-to-end encryption.
-- DMs use the conversation sidebar and the compact composer. Per-conversation
-  unread indicators, typing indicators and read receipts are still missing.
+- DMs use the conversation sidebar and compact composer. Each participant has
+  a persistent last-read cursor and unread count. The badge and separator track
+  unread incoming messages. Old messages begin with no recorded receipt.
+- Receipts advance when the leading unread messages enter the visible timeline
+  in a focused, foreground thread. They never move backwards. When earlier
+  unread messages are outside the loaded page, use the earlier-unread control
+  to reach them. A sender sees Sent after the server confirms the message and
+  Read when the peer's cursor passes it.
+- Online and offline describe activity in this particular DM. Unknown covers
+  an unconfirmed or interrupted connection. Multiple open tabs or devices have
+  independent presence. Typing is throttled and expires after about six seconds.
 
 Raw room tables are in the unexposed `icue_rooms` schema with RLS and revoked
 browser access. Public RPC wrappers use invoker rights; checked private
@@ -115,6 +124,22 @@ repeating a request is safe. An RLS-protected activity row notifies Realtime
 subscribers to refresh through the same checked message API. The signal holds
 a revision and room ID. Counts and quote previews come from the checked read.
 The existing 2.5-second visible refresh covers gaps and reconnects.
+
+DMs use one private Realtime subscription per signed-in tab for inbox updates,
+typing and presence. Inbox events carry only the participant's checked state.
+The server checks both active participants before broadcasting a transient
+event to the peer's account topic. The client sends one typing signal at most
+every 2.5 seconds during continuous typing and keeps no typing rows in the
+application's chat tables.
+
+The DM timeline loads 50 messages initially. Edits, sends, and deletions
+invalidate individual IDs. Reconnect reads the indexed change cursor in
+50-change pages, including removal markers for physically deleted messages.
+The client yields after three pages and continues from its last applied
+cursor. Stable client IDs reconcile sends whose response was interrupted.
+An idle visible DM rechecks membership and inbox state every 20 seconds.
+The regular directory heartbeat also runs without fetching the member list
+while a DM is open and the Members panel is closed.
 
 Rich content is a bounded JSON document, validated again in PostgreSQL by
 `icue_rooms.validate_document` and rendered with React elements. Lists nest at
@@ -206,6 +231,12 @@ Provider documentation: <https://proxycheck.io/api/>. Trusted IP context:
    `20261204173354_room_chat_replies_reactions.sql`, which adds the reply
    reference, reaction storage and checked activity signal. The generated
    `schema.sql` includes it for fresh installations.
+   Phase 2 requires `20261208040158_room_chat_dm_receipts_realtime.sql` next.
+   It backfills existing DM inbox rows without assuming past messages were read,
+   adds bounded cursor APIs, and installs scoped policies on
+   `realtime.messages`. Keep the existing `supabase_realtime` publication
+   enabled for the participant state table. Apply the SQL before releasing the
+   Phase 2 client. A Phase 1 client can still use the existing message APIs.
 2. Deploy the Supabase Edge `room-chat-files` function with its pinned Deno lock
    and gateway JWT verification disabled for Vault-authenticated Cron calls.
    The handler itself verifies account access through checked RPCs and verifies
@@ -239,6 +270,5 @@ deno test --allow-read --node-modules-dir=none \
 No production users, customer messages or production Storage objects were
 created by this implementation's isolated tests.
 
-The next phase is to finish 1:1 DMs. The private voice-note pilot follows,
-with a 60-second and 1 MB cap and a cleanup policy for abandoned and deleted
-recordings.
+The private voice-note pilot is a separate phase, with a 60-second and 1 MB
+cap and a cleanup policy for abandoned and deleted recordings.

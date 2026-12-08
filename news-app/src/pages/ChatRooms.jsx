@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, ChevronDown, Hash, LockKeyhole, MessageSquare, Plus, Settings2, ShieldCheck, SquarePlus, Users, X } from 'lucide-react'
@@ -7,13 +7,16 @@ import { useNewsroomTheme } from '../context/NewsroomThemeContext'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import useMediaQuery from '../hooks/useMediaQuery'
 import useRoomScroll from '../hooks/useRoomScroll'
+import useDmReadReceipt from '../hooks/useDmReadReceipt'
+import useDmSignals from '../hooks/useDmSignals'
 import ChatHeader from '../components/ChatHeader'
 import NewsroomThemeToggle from '../components/NewsroomThemeToggle'
 import LatticeLoader from '../../../shared/ui/LatticeLoader.jsx'
 import RoomMessage from '../components/RoomMessage'
 import RoomComposer from '../components/RoomComposer'
 import { roomChatCopy } from '../lib/roomChatCopy'
-import { recordRoomNetwork, roomChatRpc, subscribeRoomActivity } from '../lib/roomChat'
+import { recordRoomNetwork, roomChatRpc, subscribeDirectInbox, subscribeRoomActivity } from '../lib/roomChat'
+import { afterDmCursor, applyDmPage, newerDmState } from '../lib/directMessages'
 import { EMPTY_ROOM_DOCUMENT, mergeRoomMessages, normalizeRoomDocument, roomDocumentHasContent } from '../lib/roomDocument'
 import { createRoomRefresher, quoteFromRoomMessage, readRoomHistory, refreshRoomTimeline } from '../lib/roomTimeline'
 import './ChatRooms.css'
@@ -21,6 +24,8 @@ import './ChatRooms.css'
 const newDraft = () => ({ document: EMPTY_ROOM_DOCUMENT, sticker: null, files: [], pending: null, replyToId: null })
 const emptyThread = () => ({ messages: [], has_more: false, revision: null })
 const roomPageReader = (id, signal) => before => roomChatRpc('messages', { p_room_id: id, ...(before == null ? {} : { p_before: before }) }, { signal })
+const DM_CHECK_MS = 20_000
+const DM_SYNC_PAGES = 3
 const chatMemberRoles = new Set(['member', 'author', 'manager', 'admin', 'owner'])
 const peerName = item => personName(item.peer?.full_name, item.peer?.display_name, item.peer?.email)
 const roomLabel = (item, labels) => item.kind === 'members' ? labels.members : item.kind === 'dm' ? item.peer?.alias || peerName(item) || labels.direct : item.name
@@ -285,6 +290,8 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
   const [threadOpen, setThreadOpen] = useState(false)
   const [jump, setJump] = useState(null)
   const [jumpError, setJumpError] = useState(false)
+  const [dmStates, setDmStates] = useState({})
+  const [dmConnected, setDmConnected] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = Number(stored('icue.room.sidebar', ''))
     return saved >= sidebarLimits.min && saved <= sidebarLimits.max ? saved : sidebarLimits.start
@@ -292,17 +299,42 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
   const mobile = useMediaQuery('(max-width: 760px)')
   const alive = useRef(true), selectedRef = useRef(''), threadsRef = useRef({}), draftsRef = useRef({})
   const allowedRef = useRef(new Set()), sends = useRef(new Map()), history = useRef(null), refresh = useRef(null)
+  const dmStatesRef = useRef({}), dmReceiver = useRef(null)
   const openingRef = useRef(false), lastNetwork = useRef(0), availabilityRef = useRef('available')
   const sidebar = useRef(null), heading = useRef(null), focusAfterNavigation = useRef(false)
 
   const room = bootstrap?.rooms.find(item => item.id === selectedId)
   const roomId = room?.id
   const roomActions = Boolean(roomId && room.kind !== 'dm')
+  const directMode = Boolean(room?.dm_state)
+  const dmEnabled = Boolean(bootstrap?.dm_realtime)
+  const includeDirectory = !directMode || panel === 'directory'
+  const dmState = dmStates[roomId] || room?.dm_state
   const current = roomId ? threads[roomId] : null
   const draft = drafts[selectedId] || newDraft()
   const threadVisible = !mobile || threadOpen
-  const { viewRef, remember: rememberScroll } = useRoomScroll(roomId, current?.messages, threadVisible, jump)
-  const requestRefresh = useCallback(() => refresh.current?.(), [])
+  const dmVisible = threadVisible && !panel
+  const { viewRef, remember: rememberScroll } = useRoomScroll(roomId, current?.messages, threadVisible, jump, dmState?.first_unread_id)
+  const requestRefresh = useCallback(() => refresh.current?.({ bootstrap: true, sync: true }), [])
+  const requestDmSync = useCallback(() => refresh.current?.({ sync: true }), [])
+  const dmLive = useDmSignals(directMode && dmVisible && !readOnly(room) ? roomId : null, room?.peer?.id,
+    dmEnabled && dmConnected, dmReceiver, requestRefresh)
+
+  const acceptDmState = useCallback(state => {
+    const id = state?.room_id
+    if (!alive.current || state?.user_id !== userId || !allowedRef.current.has(id)) return false
+    const previous = dmStatesRef.current[id]
+    const next = newerDmState(previous, state)
+    if (next === previous) return false
+    dmStatesRef.current = { ...dmStatesRef.current, [id]: next }
+    setDmStates(dmStatesRef.current)
+    return true
+  }, [userId])
+
+  useDmReadReceipt({
+    roomId: directMode ? roomId : null, userId, visible: dmVisible, viewRef,
+    messages: current?.messages, state: dmState, onState: acceptDmState, onAccessChange: requestRefresh,
+  })
 
   useEffect(() => {
     alive.current = true
@@ -322,7 +354,9 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
       stop()
       if (disposed || document.hidden) return null
       const controller = new AbortController()
-      void roomChatRpc('presence', { p_status: availabilityRef.current }, { signal: controller.signal }).then(data => {
+      void roomChatRpc('presence', {
+        p_status: availabilityRef.current, ...(!includeDirectory ? { p_include_directory: false } : {}),
+      }, { signal: controller.signal }).then(data => {
         if (!disposed && !controller.signal.aborted && Array.isArray(data?.members)) setDirectory(data.members)
       }).catch(() => {}).finally(() => {
         if (!disposed && !controller.signal.aborted && !document.hidden) timer = setTimeout(beat, 20000)
@@ -333,7 +367,7 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
     resume()
     document.addEventListener('visibilitychange', resume)
     return () => { disposed = true; stop(); currentRequest?.abort(); document.removeEventListener('visibilitychange', resume) }
-  }, [bootstrap?.account?.role, presenceTick])
+  }, [bootstrap?.account?.role, presenceTick, includeDirectory])
 
   const updateDraft = useCallback((id, next) => {
     if (!alive.current || !allowedRef.current.has(id)) return
@@ -362,51 +396,90 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
       draftsRef.current = Object.fromEntries(Object.entries(draftsRef.current).filter(([id]) => allowed.has(id)))
       setDrafts(draftsRef.current)
     }
+    if (Object.keys(dmStatesRef.current).some(id => !allowed.has(id))) {
+      dmStatesRef.current = Object.fromEntries(Object.entries(dmStatesRef.current).filter(([id]) => allowed.has(id)))
+      setDmStates(dmStatesRef.current)
+    }
   }, [])
 
   useEffect(() => {
-    let timer, disposed = false
+    let timer, disposed = false, checkAccount = true, catchUp = false
     const refresher = createRoomRefresher(async signal => {
       const currentRequest = () => !disposed && !signal.aborted && selectedRef.current === selectedId
-      let checkedAccount = false
+      const check = !directMode || checkAccount
+      const sync = catchUp
+      checkAccount = false
+      catchUp = false
+      let checkingAccount = check
+      let nextDelay = directMode ? DM_CHECK_MS : 2500
       try {
-        const result = await roomChatRpc('bootstrap', {}, { signal })
-        if (!currentRequest()) return
-        if (!Array.isArray(result?.rooms) || result.account?.id !== userId) throw new Error('ROOM_RESPONSE')
-        checkedAccount = true
-        setBootstrap(result); setDenied(false)
-        const allowed = new Set(result.rooms.map(item => item.id))
-        pruneRooms(allowed)
-        if (Date.now() - lastNetwork.current > 60_000) {
-          lastNetwork.current = Date.now()
-          void recordRoomNetwork({ signal }).catch(() => {})
-        }
-        if (!allowed.has(selectedId)) {
-          history.current?.abort()
-          history.current = null
-          setOlder(false)
-          const next = (result.rooms.find(item => item.kind === 'members') || result.rooms[0])?.id || ''
-          selectedRef.current = next
-          setSelectedId(next)
-          if (!next) setThreadOpen(false)
-        } else {
-          const previous = threadsRef.current[selectedId]
-          const snapshot = await refreshRoomTimeline(roomPageReader(selectedId, signal), previous)
+        if (check) {
+          const result = await roomChatRpc('bootstrap', {}, { signal })
           if (!currentRequest()) return
-          if (threadsRef.current[selectedId] === previous) updateThread(selectedId, snapshot)
+          if (!Array.isArray(result?.rooms) || result.account?.id !== userId) throw new Error('ROOM_RESPONSE')
+          checkingAccount = false
+          setBootstrap(result); setDenied(false)
+          const allowed = new Set(result.rooms.map(item => item.id))
+          pruneRooms(allowed)
+          const states = { ...dmStatesRef.current }
+          let changed = false
+          for (const { id, dm_state } of result.rooms) {
+            if (dm_state?.user_id !== userId || dm_state.room_id !== id) continue
+            const state = newerDmState(states[id], dm_state)
+            if (state !== states[id]) { states[id] = state; changed = true }
+          }
+          if (changed) { dmStatesRef.current = states; setDmStates(states) }
+          if (Date.now() - lastNetwork.current > 60_000) {
+            lastNetwork.current = Date.now()
+            void recordRoomNetwork({ signal }).catch(() => {})
+          }
+          if (!allowed.has(selectedId)) {
+            history.current?.abort()
+            history.current = null
+            setOlder(false)
+            const next = (result.rooms.find(item => item.kind === 'members') || result.rooms[0])?.id || ''
+            selectedRef.current = next
+            setSelectedId(next)
+            if (!next) setThreadOpen(false)
+          }
+        }
+
+        if (allowedRef.current.has(selectedId) && currentRequest()) {
+          const previous = threadsRef.current[selectedId]
+          if (directMode && threadVisible) {
+            const version = dmStatesRef.current[selectedId]?.message_version
+            let cursor = previous?.dmCursor
+            if (cursor == null || sync || (version != null && afterDmCursor(version, cursor))) {
+              for (let pageNumber = 0; pageNumber < DM_SYNC_PAGES; pageNumber++) {
+                const page = await roomChatRpc('dm_sync', { p_room_id: selectedId, p_since: cursor ?? null }, { signal })
+                if (!currentRequest()) return
+                if (page?.state?.room_id !== selectedId || page.state.user_id !== userId
+                  || (page.has_newer && !afterDmCursor(page.cursor, cursor))) throw new Error('ROOM_RESPONSE')
+                acceptDmState(page.state)
+                updateThread(selectedId, applyDmPage(threadsRef.current[selectedId], page))
+                cursor = page.cursor
+                if (!page.has_newer) break
+                if (pageNumber === DM_SYNC_PAGES - 1) { catchUp = true; nextDelay = 50 }
+              }
+            }
+          } else if (!directMode) {
+            const snapshot = await refreshRoomTimeline(roomPageReader(selectedId, signal), previous)
+            if (!currentRequest()) return
+            if (threadsRef.current[selectedId] === previous) updateThread(selectedId, snapshot)
+          }
         }
         setError(false)
       } catch (cause) {
         if (!currentRequest()) return
         if (cause?.code === '42501') {
-          if (checkedAccount) {
+          if (checkingAccount) {
+            pruneRooms(new Set())
+            setBootstrap(null)
+          } else {
             pruneRooms(new Set([...allowedRef.current].filter(id => id !== selectedId)))
             history.current?.abort()
             setBootstrap(previous => previous && { ...previous, rooms: previous.rooms.filter(item => item.id !== selectedId) })
             setThreadOpen(false)
-          } else {
-            pruneRooms(new Set())
-            setBootstrap(null)
           }
           setDenied(true)
           setPanel(null)
@@ -416,19 +489,21 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
         if (!disposed && !signal.aborted && !document.hidden) {
           setLoading(false)
           clearTimeout(timer)
-          timer = setTimeout(request, 2500)
+          timer = setTimeout(() => request({ bootstrap: nextDelay !== 50 }), nextDelay)
         }
       }
     })
-    function request() {
+    function request({ bootstrap = false, sync = false } = {}) {
       clearTimeout(timer)
+      checkAccount ||= bootstrap
+      catchUp ||= sync
       return document.hidden ? undefined : refresher.refresh()
     }
     const resume = () => {
       if (document.hidden) {
         clearTimeout(timer)
         refresher.pause()
-      } else void request()
+      } else void request({ bootstrap: true, sync: true })
     }
     refresh.current = request
     void request()
@@ -444,7 +519,25 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
       window.removeEventListener('online', resume)
       window.removeEventListener('pageshow', resume)
     }
-  }, [userId, selectedId, pruneRooms, updateThread])
+  }, [userId, selectedId, directMode, threadVisible, pruneRooms, updateThread, acceptDmState])
+
+  useEffect(() => {
+    if (!dmEnabled) return undefined
+    return subscribeDirectInbox(userId, {
+      onState(state) {
+        if (state?.user_id !== userId || !state.room_id) return
+        if (!allowedRef.current.has(state.room_id)) { void refresh.current?.({ bootstrap: true }); return }
+        if (!acceptDmState(state) || state.room_id !== selectedRef.current) return
+        const cursor = threadsRef.current[state.room_id]?.dmCursor
+        if (cursor == null || afterDmCursor(state.message_version, cursor)) void refresh.current?.()
+      },
+      onSignal: signal => dmReceiver.current?.(signal),
+      onConnected(connected) {
+        setDmConnected(connected)
+        if (connected) void refresh.current?.({ bootstrap: true, sync: true })
+      },
+    })
+  }, [dmEnabled, userId, acceptDmState])
 
   useEffect(() => {
     if (!roomActions) return undefined
@@ -505,6 +598,8 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
     if (!saved.pending && !roomDocumentHasContent(document) && !saved.files?.length) return
     const pending = saved.pending || { id: crypto.randomUUID(), document, files: saved.files.map(file => file.id), replyToId: saved.replyToId }
     const controller = new AbortController()
+    let confirmed = false
+    if (directMode) dmLive.announceTyping(false)
     sends.current.set(id, controller)
     setSending(previous => new Set(previous).add(id))
     updateDraft(id, { ...saved, pending })
@@ -515,7 +610,8 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
       }, { signal: controller.signal })
       if (!alive.current || controller.signal.aborted) return
       if (!data?.message || data.message.client_id !== pending.id || data.message.user_id !== userId) throw new Error('ROOM_RESPONSE')
-      mergeMessage(id, data.message)
+      if (!directMode || draftsRef.current[id]?.pending?.id === pending.id) mergeMessage(id, data.message)
+      confirmed = true
       setError(false)
     } catch (cause) {
       if (alive.current && !controller.signal.aborted && draftsRef.current[id]?.pending?.id === pending.id) {
@@ -530,7 +626,8 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
           next.delete(id)
           return next
         })
-        void requestRefresh()
+        if (!directMode) void requestRefresh()
+        else if (!confirmed || !dmConnected) void requestDmSync()
       }
     }
   }
@@ -550,11 +647,14 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
     history.current = controller
     setOlder(true)
     try {
-      const readPage = roomPageReader(id, controller.signal)
+      const readPage = directMode
+        ? before => roomChatRpc('dm_sync', { p_room_id: id, p_before: before }, { signal: controller.signal })
+        : roomPageReader(id, controller.signal)
       const page = await readRoomHistory(readPage, await readPage(before), targetId)
       if (controller.signal.aborted || !alive.current || selectedRef.current !== id || !allowedRef.current.has(id)) return
       const previous = threadsRef.current[id]
       updateThread(id, {
+        ...previous,
         ...page,
         messages: mergeRoomMessages(page.messages, previous.messages),
         revision: page.revision === previous.revision ? page.revision : null,
@@ -615,6 +715,11 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
   const sharedRooms = bootstrap?.rooms.filter(item => item.kind !== 'dm') || []
   const directRooms = showDirectory ? bootstrap.rooms.filter(item => item.kind === 'dm') : []
   const statusOf = id => directory.find(person => person.id === id)?.status || 'offline'
+  const dmStatusLabel = status => ({ online: labels.dmOnline, offline: labels.dmOffline, unknown: labels.dmConnectionUnknown })[status]
+  const firstUnread = dmState?.first_unread_id
+  const earlierUnread = firstUnread != null && current?.has_more && current.messages.length > 0
+    && afterDmCursor(current.messages[0].id, firstUnread)
+  const unreadSeparator = <p className="room-chat__unread" role="separator" aria-label={labels.dmUnread}><span>{labels.dmUnread}</span></p>
   const self = directory.find(person => person.id === userId)
   const people = panel === 'directory' && showDirectory
     ? [directoryPerson(self || { id: userId, display_name: bootstrap.account?.display_name }, {
@@ -642,10 +747,16 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
         </button>)}</nav>
         {!sharedRooms.length && <p>{labels.noRooms}</p>}
         {showDirectory && <section className="room-chat__direct" aria-label={labels.directMessages}><h2>{labels.directMessages}</h2>
-          {directRooms.length ? <ul>{directRooms.map(item => <li key={item.id}><button type="button" aria-pressed={item.id === selectedId} onClick={() => selectConversation(item.id)}>
-            <span className="room-chat__presence" data-status={statusOf(item.peer?.id)} aria-hidden="true" />
-            <span><strong>{roomLabel(item, labels)}</strong><small>{labels[statusOf(item.peer?.id)]}</small></span>
-          </button></li>)}</ul> : <p>{labels.noDirect}</p>}
+          {directRooms.length ? <ul>{directRooms.map(item => {
+            const unread = (dmStates[item.id] || item.dm_state)?.unread_count || 0
+            const status = item.dm_state ? item.id === roomId ? dmLive.presence : 'unknown' : statusOf(item.peer?.id)
+            const unreadLabel = labels.dmUnreadCount.replace('{count}', new Intl.NumberFormat(locale).format(unread))
+            return <li key={item.id}><button type="button" aria-pressed={item.id === selectedId} onClick={() => selectConversation(item.id)}>
+              <span className="room-chat__presence" data-status={status} aria-hidden="true" />
+              <span className="room-chat__dm-name"><strong>{roomLabel(item, labels)}</strong><small>{item.dm_state ? dmStatusLabel(status) : labels[status]}</small></span>
+              {unread > 0 && <span className="room-chat__unread-badge"><span aria-hidden="true">{unread > 99 ? '99+' : unread}</span><span className="room-chat__sr-only">{unreadLabel}</span></span>}
+            </button></li>
+          })}</ul> : <p>{labels.noDirect}</p>}
         </section>}
         <AccountSummary account={bootstrap.account} user={user} profile={profile} locale={locale} labels={labels} alias={bootstrap.alias}
           onAlias={next => { setBootstrap(previous => previous && { ...previous, alias: next }); setPresenceTick(value => value + 1) }} />
@@ -659,19 +770,31 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
             <div className="room-chat__thread-title">
               <h2 ref={heading} tabIndex={-1}>{roomLabel(room, labels)}</h2>
               <small>{room.kind === 'dm' && room.peer?.alias && peerName(room) ? `${peerName(room)} · ` : ''}{room.kind === 'dm' && !readOnly(room) ? labels.dmHint : roomDetail(room, labels)}</small>
+              {directMode && !readOnly(room) && <small className="room-chat__dm-status" data-status={dmLive.presence}>
+                <span className="room-chat__presence" data-status={dmLive.presence} aria-hidden="true" />{dmStatusLabel(dmLive.presence)}
+              </small>}
             </div>
             {canManageRoom && <div className="room-chat__controls"><button type="button" aria-label={labels.manage} title={labels.manage} onClick={() => togglePanel('manage')}><Settings2 size={19} aria-hidden="true" /></button></div>}
           </header>
           {jumpError && <div className="room-chat__jump-error" role="status">{labels.originalUnavailable}<button type="button" aria-label={labels.close} onClick={() => setJumpError(false)}><X size={16} aria-hidden="true" /></button></div>}
           <div ref={viewRef} className="room-chat__messages" role="log" aria-label={labels.timeline} aria-live="polite" aria-relevant="additions text" tabIndex={0} onScroll={rememberScroll}>
-            {current?.has_more && <button className="room-chat__earlier" type="button" disabled={older} onClick={() => void loadEarlier()}>{older ? labels.loading : labels.earlier}</button>}
-            {!current ? <div className="room-chat__notice"><LatticeLoader label={labels.loading} compact /></div> : !current.messages.length ? <p className="room-chat__empty"><MessageSquare size={28} aria-hidden="true" />{labels.empty}</p> : current.messages.map(message => <RoomMessage
-              key={message.id} roomId={roomId} userId={userId} message={message} labels={labels} locale={locale} archived={readOnly(room)}
-              onUpdated={next => mergeMessage(roomId, next)} onReply={roomActions && !draft.pending && !sending.has(roomId) ? setReply : undefined}
-              onJump={id => void loadEarlier(id)} onRefresh={requestRefresh} allowReactions={roomActions} />)}
+            {current?.has_more && <button className="room-chat__earlier" type="button" disabled={older} onClick={() => void loadEarlier()}>{older ? labels.loading : earlierUnread ? labels.dmEarlierUnread : labels.earlier}</button>}
+            {earlierUnread && unreadSeparator}
+            {!current ? <div className="room-chat__notice"><LatticeLoader label={labels.loading} compact /></div> : !current.messages.length ? <p className="room-chat__empty"><MessageSquare size={28} aria-hidden="true" />{labels.empty}</p> : current.messages.map(message => <Fragment key={message.id}>
+              {firstUnread != null && String(message.id) === String(firstUnread) && unreadSeparator}
+              <RoomMessage roomId={roomId} userId={userId} message={message} labels={labels} locale={locale} archived={readOnly(room)}
+                direct={directMode} receipt={directMode && !afterDmCursor(message.id, dmState.peer_read_id)}
+                onUpdated={directMode ? undefined : next => mergeMessage(roomId, next)}
+                onReply={roomActions && !draft.pending && !sending.has(roomId) ? setReply : undefined}
+                onJump={id => void loadEarlier(id)} onRefresh={directMode ? requestDmSync : requestRefresh} allowReactions={roomActions} />
+            </Fragment>)}
           </div>
+          {directMode && !readOnly(room) && <div className="room-chat__typing" role="status">
+            {dmLive.typing && <span><i aria-hidden="true" />{labels.dmTyping}</span>}
+          </div>}
           {current && (readOnly(room) ? <p className="room-chat__read-only">{room.archived ? labels.archived : labels.dmReadOnly}</p> : <RoomComposer
             key={`${roomId}:${locale}`} roomId={roomId} draft={draft} onDraft={next => updateDraft(roomId, next)} onSend={send} sending={sending.has(roomId)} labels={labels}
+            direct={directMode} onTyping={directMode ? dmLive.announceTyping : undefined}
             quote={quoteForDraft} onClearQuote={() => updateDraft(roomId, { ...draftsRef.current[roomId], replyToId: null, replyUnavailable: false })} />)}
         </section> : <div className="room-chat__empty"><MessageSquare size={32} aria-hidden="true" /><p>{bootstrap.rooms.length ? labels.choose : labels.noRooms}</p></div>}
       </div>

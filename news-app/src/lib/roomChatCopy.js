@@ -54,7 +54,34 @@ const conversationCopy = {
   },
 }
 
+const dmCopy = {
+  en: {
+    dmUnread: 'Unread messages',
+    dmUnreadCount: 'Unread messages: {count}',
+    dmEarlierUnread: 'Load earlier unread messages',
+    dmOnline: 'Online in this chat',
+    dmOffline: 'Offline in this chat',
+    dmConnectionUnknown: 'Connection unknown',
+    dmTyping: 'Typing…',
+    dmSent: 'Sent',
+    dmRead: 'Read',
+    dmSendFailed: 'Send unconfirmed. Retry to check the same message.',
+  },
+  vi: {
+    dmUnread: 'Tin nhắn chưa đọc',
+    dmUnreadCount: 'Tin nhắn chưa đọc: {count}',
+    dmEarlierUnread: 'Tải tin nhắn chưa đọc trước đó',
+    dmOnline: 'Đang trực tuyến trong cuộc trò chuyện này',
+    dmOffline: 'Ngoại tuyến trong cuộc trò chuyện này',
+    dmConnectionUnknown: 'Chưa rõ trạng thái kết nối',
+    dmTyping: 'Đang nhập…',
+    dmSent: 'Đã gửi',
+    dmRead: 'Đã đọc',
+    dmSendFailed: 'Chưa xác nhận gửi. Hãy thử lại để kiểm tra tin nhắn này.',
+  },
+}
+
 export function roomChatCopy(locale) {
   const language = String(locale).split('-')[0]
-  return { ...en, ...translations[language], ...conversationCopy.en, ...conversationCopy[language] }
+  return { ...en, ...translations[language], ...conversationCopy.en, ...conversationCopy[language], ...dmCopy.en, ...dmCopy[language] }
 }

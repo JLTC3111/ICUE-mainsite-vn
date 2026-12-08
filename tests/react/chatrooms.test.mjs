@@ -37,7 +37,7 @@ async function fixture(t, options = {}) {
       '../../../shared/ui/LatticeLoader.jsx': { default: Null },
       '../components/RoomComposer': { default: Composer },
       '../components/RoomMessage': { default: Message },
-      '../lib/roomChat': { recordRoomNetwork: async () => {}, subscribeRoomActivity() {}, roomChatRpc: async (name, args, request = {}) => {
+      '../lib/roomChat': { recordRoomNetwork: async () => {}, subscribeRoomActivity() {}, subscribeDirectInbox() {}, roomChatRpc: async (name, args, request = {}) => {
         calls.push({ name, args, signal: request.signal, userId: auth.user?.id })
         if (name === 'bootstrap') return options.bootstrap ? options.bootstrap(auth.user) : { account: { ...auth.user, role: 'customer', display_name: auth.user.id }, rooms, can_manage: false }
         if (name === 'messages') return read(args, request)

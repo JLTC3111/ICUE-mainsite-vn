@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Download, FileImage, Film, Reply, SmilePlus, X } from 'lucide-react'
+import { Check, CheckCheck, Download, FileImage, Film, Reply, SmilePlus, X } from 'lucide-react'
 import { normalizeRoomDocument, roomDocumentHasContent, ROOM_STICKERS, ROOM_TEXT_COLOR_NAMES } from '../lib/roomDocument'
 import { downloadRoomFile, roomChatRpc } from '../lib/roomChat'
 import { ROOM_REACTIONS } from '../lib/roomTimeline'
@@ -56,7 +56,7 @@ export function RoomDocument({ document, labels }) {
   return <RoomBlocks blocks={safe.content} labels={labels} />
 }
 
-export default function RoomMessage({ message, roomId, userId, locale, labels, archived = false, allowReactions = false, onUpdated, onReply, onJump, onRefresh }) {
+export default function RoomMessage({ message, roomId, userId, locale, labels, archived = false, allowReactions = false, onUpdated, onReply, onJump, onRefresh, direct, receipt }) {
   const [busy, setBusy] = useState(null), [error, setError] = useState(false), [editing, setEditing] = useState(false), [editDraft, setEditDraft] = useState(null), [confirm, setConfirm] = useState(null)
   const [pickerOpen, setPickerOpen] = useState(false), [reacting, setReacting] = useState(false)
   const [now, setNow] = useState(() => Date.now())
@@ -141,7 +141,12 @@ export default function RoomMessage({ message, roomId, userId, locale, labels, a
     void change('edit', { p_message_id: message.id, p_document: document })
   }
   return <article className={`room-message${own ? ' room-message--self' : ''}`} data-room-message={message.id} tabIndex={-1}>
-    <header><strong>{message.alias || message.display_name}</strong>{message.alias && (message.full_name || message.display_name) ? <span className="room-message__realname">{message.full_name || message.display_name}</span> : null}<time dateTime={message.created_at}>{new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(message.created_at))}</time>{message.edited_at && !deleted && <span className="room-message__edited">{labels.edited}</span>}</header>
+    <header><strong>{message.alias || message.display_name}</strong>{message.alias && (message.full_name || message.display_name) ? <span className="room-message__realname">{message.full_name || message.display_name}</span> : null}<time dateTime={message.created_at}>{new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(message.created_at))}</time>{message.edited_at && !deleted && <span className="room-message__edited">{labels.edited}</span>}
+      {direct && own && !deleted && <span className="room-message__receipt" data-state={receipt ? 'read' : 'sent'}>
+        {receipt ? <CheckCheck size={13} aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}{receipt ? labels.dmRead : labels.dmSent}
+      </span>}
+    </header>
+    {direct && !own && !deleted && <span className="room-message__read-target" data-dm-incoming={message.id} aria-hidden="true" />}
     {!deleted && message.reply_to_id != null && <RoomQuote quote={message.quote} labels={labels} onJump={message.quote && onJump ? () => onJump(message.reply_to_id) : undefined} />}
     {editing ? <RoomComposer key={locale} roomId={roomId} draft={editDraft} onDraft={setEditDraft} onSend={saveEdit} sending={busy === 'edit'} labels={labels} editing onCancel={() => { setEditing(false); setError(false) }} />
       : (deleted || roomDocumentHasContent(message.document)) && <div className="room-message__body">{deleted ? <p className="room-message__notice">{labels.deleted}</p> : <RoomDocument document={message.document} labels={labels} />}</div>}

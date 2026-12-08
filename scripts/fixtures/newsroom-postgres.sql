@@ -36,3 +36,18 @@ $$;
 alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
 alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
 create publication supabase_realtime;
+
+-- Authorization catalog used by Supabase Realtime. Browser tests exercise the
+-- real websocket service; this fixture lets plain PostgreSQL test its policies.
+create schema realtime;
+create table realtime.messages (topic text, extension text, payload jsonb, event text, private boolean);
+alter table realtime.messages enable row level security;
+grant usage on schema realtime to anon, authenticated;
+grant select, insert on realtime.messages to anon, authenticated;
+create function realtime.topic() returns text language sql stable as $$
+  select nullif(current_setting('realtime.topic', true), '');
+$$;
+create function realtime.send(payload jsonb, event text, topic text, private boolean) returns void language sql as $$
+  insert into realtime.messages(topic, extension, payload, event, private) values ($3, 'broadcast', $1, $2, $4);
+$$;
+revoke execute on function realtime.send(jsonb,text,text,boolean) from public, anon, authenticated;
