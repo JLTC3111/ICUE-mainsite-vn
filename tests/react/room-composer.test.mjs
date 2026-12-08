@@ -93,7 +93,7 @@ test('editing a sent message saves in place and does not offer another upload', 
   const buttons = renderer.root.findAllByType('button')
   assert.equal(buttons.some(node => node.props['aria-label'] === labels.attach), false)
   assert.ok(buttons.some(node => node.props['aria-label'] === labels.saveEdit))
-  assert.ok(buttons.some(node => node.props.children === labels.cancel))
+  assert.ok(buttons.some(node => node.props['aria-label'] === labels.cancel))
 })
 
 test('a .jpg is accepted when the browser labels it image/jpg', async () => {
@@ -152,7 +152,9 @@ async function formattingComposer(t, { storage = new Map() } = {}) {
 test('the formatting row applies palette colours, sizes, lists, clearing and undo on the real editor', async t => {
   const f = await formattingComposer(t)
   const { labels } = f
-  assert.equal(f.formatBar().length, 1, 'Formatting row starts open')
+  assert.equal(f.formatBar().length, 0, 'Formatting row starts closed')
+  await f.click(labels.formatting)
+  assert.equal(f.formatBar().length, 1)
   f.editor().commands.setTextSelection({ from: 1, to: 6 })
   await f.click(labels.bold)
   assert.deepEqual(f.marks().map(mark => mark.type), ['bold'])
@@ -179,7 +181,7 @@ test('the formatting row applies palette colours, sizes, lists, clearing and und
 })
 
 test('Cmd/Ctrl+Shift+X hides and restores the formatting row and remembers the choice; expand grows the editor', async t => {
-  const f = await formattingComposer(t)
+  const f = await formattingComposer(t, { storage: new Map([['icue.room.formatting', 'open']]) })
   const { labels } = f
   await f.key({ key: 'X', metaKey: true, shiftKey: true })
   assert.equal(f.formatBar().length, 0)
@@ -194,7 +196,7 @@ test('Cmd/Ctrl+Shift+X hides and restores the formatting row and remembers the c
   assert.ok(f.renderer.root.findByType('form').props.className.includes('room-composer--expanded'))
   await f.click(labels.collapse)
   assert.equal(f.renderer.root.findByType('form').props.className.includes('room-composer--expanded'), false)
-  assert.ok(f.editor().extensionManager.extensions.find(extension => extension.name === 'placeholder').options.placeholder.includes('⌘ + Shift + X'))
+  assert.ok(f.button(labels.formatting).props.title.includes('⌘ + Shift + X'))
 })
 
 test('a stored closed preference keeps the formatting row hidden', async t => {

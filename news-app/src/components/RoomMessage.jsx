@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
-import { Download, FileImage, Film, X } from 'lucide-react'
-import { normalizeRoomDocument, roomDocumentHasContent, ROOM_STICKERS } from '../lib/roomDocument'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Download, FileImage, Film, Reply, SmilePlus, X } from 'lucide-react'
+import { normalizeRoomDocument, roomDocumentHasContent, ROOM_STICKERS, ROOM_TEXT_COLOR_NAMES } from '../lib/roomDocument'
 import { downloadRoomFile, roomChatRpc } from '../lib/roomChat'
+import { ROOM_REACTIONS } from '../lib/roomTimeline'
 import RoomComposer from './RoomComposer'
+import RoomQuote from './RoomQuote'
 
 const EDIT_WINDOW = 48 * 60 * 60 * 1000
 const DELETE_WINDOW = 24 * 60 * 60 * 1000
@@ -34,7 +36,7 @@ function RoomText({ child }) {
     if (mark.type === 'underline') value = <u key="underline">{value}</u>
     if (mark.type === 'strike') value = <s key="strike">{value}</s>
     // Normalised colours and sizes come only from the fixed room palette.
-    if (mark.type === 'textStyle') value = <span key="style" style={{ color: mark.attrs.color, fontSize: mark.attrs.fontSize }}>{value}</span>
+    if (mark.type === 'textStyle') value = <span key="style" data-room-color={ROOM_TEXT_COLOR_NAMES[mark.attrs.color]} style={{ color: mark.attrs.color, fontSize: mark.attrs.fontSize }}>{value}</span>
   }
   return value
 }
@@ -54,11 +56,23 @@ export function RoomDocument({ document, labels }) {
   return <RoomBlocks blocks={safe.content} labels={labels} />
 }
 
-export default function RoomMessage({ message, roomId, userId, locale, labels, archived = false, onUpdated }) {
+export default function RoomMessage({ message, roomId, userId, locale, labels, archived = false, allowReactions = false, onUpdated, onReply, onJump, onRefresh }) {
   const [busy, setBusy] = useState(null), [error, setError] = useState(false), [editing, setEditing] = useState(false), [editDraft, setEditDraft] = useState(null), [confirm, setConfirm] = useState(null)
+  const [pickerOpen, setPickerOpen] = useState(false), [reacting, setReacting] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const controller = useRef(null), alive = useRef(true)
+  const pickerId = useId(), pickerButton = useRef(null), pickerGroup = useRef(null), reactionController = useRef(null)
   useEffect(() => { alive.current = true; return () => { alive.current = false; controller.current?.abort() } }, [])
+  useEffect(() => () => reactionController.current?.abort(), [])
+  useEffect(() => {
+    if (!pickerOpen) return undefined
+    pickerGroup.current?.querySelector('button')?.focus({ preventScroll: true })
+    const closeOutside = event => {
+      if (!pickerGroup.current?.contains(event.target) && !pickerButton.current?.contains(event.target)) setPickerOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    return () => document.removeEventListener('pointerdown', closeOutside)
+  }, [pickerOpen])
   const own = message.user_id === userId
   const deleted = Boolean(message.deleted_at)
   const sentAt = new Date(message.created_at).getTime()
@@ -72,6 +86,34 @@ export default function RoomMessage({ message, roomId, userId, locale, labels, a
   }, [own, deleted, archived, sentAt, now])
   const canEdit = own && !deleted && !archived && age < EDIT_WINDOW && roomDocumentHasContent(message.document)
   const canDelete = own && !deleted && !archived && age < DELETE_WINDOW
+  const canReact = allowReactions && !deleted && !archived
+  const reactions = deleted || !allowReactions ? [] : (message.reactions || []).filter(reaction => Object.hasOwn(ROOM_REACTIONS, reaction.emoji))
+  const reactionLabel = emoji => labels[`reaction_${emoji}`]
+  function closePicker() {
+    setPickerOpen(false)
+    pickerButton.current?.focus({ preventScroll: true })
+  }
+  async function changeReaction(emoji) {
+    if (!canReact || reactionController.current) return
+    if (pickerOpen) closePicker()
+    const request = new AbortController()
+    reactionController.current = request
+    setReacting(true); setError(false)
+    try {
+      await roomChatRpc('set_reaction', {
+        p_room_id: roomId, p_message_id: message.id, p_emoji: emoji,
+        p_active: !reactions.some(reaction => reaction.emoji === emoji && reaction.mine),
+      }, { signal: request.signal })
+    } catch {
+      if (alive.current && !request.signal.aborted) setError('reactionError')
+    } finally {
+      // Counts always come from a checked read, including when a write succeeds
+      // but its response is lost. The visible poll also retries after reconnect.
+      if (!request.signal.aborted) await onRefresh?.()
+      reactionController.current = null
+      if (alive.current) setReacting(false)
+    }
+  }
   async function download(file) {
     if (busy) return
     setBusy(file.id); setError(false)
@@ -85,7 +127,7 @@ export default function RoomMessage({ message, roomId, userId, locale, labels, a
       const data = await roomChatRpc(name, { p_room_id: roomId, ...args })
       if (!data?.message) throw new Error('ROOM_RESPONSE')
       onUpdated?.(data.message)
-      if (alive.current) { setEditing(false); setConfirm(null) }
+      if (alive.current) { setEditing(false); setConfirm(null); void onRefresh?.() }
     } catch (cause) {
       if (alive.current) setError(cause?.code === '22023' ? 'expired' : 'error')
     } finally { if (alive.current) setBusy(null) }
@@ -98,14 +140,35 @@ export default function RoomMessage({ message, roomId, userId, locale, labels, a
     if (!roomDocumentHasContent(document)) return
     void change('edit', { p_message_id: message.id, p_document: document })
   }
-  return <article className={`room-message${own ? ' room-message--self' : ''}`}>
+  return <article className={`room-message${own ? ' room-message--self' : ''}`} data-room-message={message.id} tabIndex={-1}>
     <header><strong>{message.alias || message.display_name}</strong>{message.alias && (message.full_name || message.display_name) ? <span className="room-message__realname">{message.full_name || message.display_name}</span> : null}<time dateTime={message.created_at}>{new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(message.created_at))}</time>{message.edited_at && !deleted && <span className="room-message__edited">{labels.edited}</span>}</header>
-    {editing ? <RoomComposer roomId={roomId} draft={editDraft} onDraft={setEditDraft} onSend={saveEdit} sending={busy === 'edit'} labels={labels} editing onCancel={() => { setEditing(false); setError(false) }} /> : <div className="room-message__body">{deleted ? <p className="room-message__notice">{labels.deleted}</p> : <RoomDocument document={message.document} labels={labels} />}</div>}
+    {!deleted && message.reply_to_id != null && <RoomQuote quote={message.quote} labels={labels} onJump={message.quote && onJump ? () => onJump(message.reply_to_id) : undefined} />}
+    {editing ? <RoomComposer key={locale} roomId={roomId} draft={editDraft} onDraft={setEditDraft} onSend={saveEdit} sending={busy === 'edit'} labels={labels} editing onCancel={() => { setEditing(false); setError(false) }} />
+      : (deleted || roomDocumentHasContent(message.document)) && <div className="room-message__body">{deleted ? <p className="room-message__notice">{labels.deleted}</p> : <RoomDocument document={message.document} labels={labels} />}</div>}
     {!editing && message.files?.length > 0 && <div className="room-message__files">{message.files.map(file => <div className="room-message__file" key={file.id}>{confirm === file.id ? <p className="room-message__confirm">{labels.confirmDeleteFile} <button type="button" onClick={() => change('delete_file', { p_file: file.id })} disabled={Boolean(busy)}>{labels.deleteFile}</button> <button type="button" onClick={() => setConfirm(null)} disabled={Boolean(busy)}>{labels.cancel}</button></p> : <><button className="room-message__download" type="button" onClick={() => download(file)} disabled={Boolean(busy)} aria-label={`${labels.download}: ${file.name}`}>
       {file.mime === 'video/mp4' ? <Film size={20} aria-hidden="true" /> : <FileImage size={20} aria-hidden="true" />}<span><strong>{file.name}</strong><small>{(file.size / 1024 / 1024).toFixed(2)} MB</small></span><Download size={16} aria-hidden="true" />
     </button>{canDelete && <button className="room-message__file-delete" type="button" aria-label={`${labels.deleteFile}: ${file.name}`} disabled={Boolean(busy)} onClick={() => setConfirm(file.id)}><X size={14} aria-hidden="true" /></button>}</>}</div>)}</div>}
     {!editing && confirm === 'message' && <p className="room-message__confirm">{labels.confirmDelete} <button type="button" onClick={() => change('delete', { p_message_id: message.id })} disabled={Boolean(busy)}>{labels.deleteMessage}</button> <button type="button" onClick={() => setConfirm(null)} disabled={Boolean(busy)}>{labels.cancel}</button></p>}
-    {!editing && confirm !== 'message' && (canEdit || canDelete) && <div className="room-message__actions">{canEdit && <button type="button" onClick={() => { setEditDraft(editDocument(message)); setEditing(true); setError(false) }} disabled={Boolean(busy)}>{labels.edit}</button>}{canDelete && <button type="button" onClick={() => setConfirm('message')} disabled={Boolean(busy)}>{labels.deleteMessage}</button>}</div>}
+    {!editing && reactions.length > 0 && <div className="room-message__reactions" role="group" aria-label={labels.reactions}>
+      {reactions.map(({ emoji, count, mine }) => {
+        const content = <><span aria-hidden="true">{ROOM_REACTIONS[emoji]}</span><span>{count}</span></>
+        const label = `${reactionLabel(emoji)}, ${count}`
+        return canReact
+          ? <button key={emoji} type="button" className="room-reaction" aria-pressed={mine} aria-label={label} aria-disabled={reacting} onClick={() => void changeReaction(emoji)}>{content}</button>
+          : <span key={emoji} className="room-reaction" data-mine={mine} title={label}><span aria-hidden="true">{ROOM_REACTIONS[emoji]} {count}</span><span className="room-chat__sr-only">{label}{mine ? `, ${labels.current}` : ''}</span></span>
+      })}
+    </div>}
+    {!editing && confirm !== 'message' && !deleted && !archived && (onReply || canReact || canEdit || canDelete) && <div className="room-message__actions"
+      onKeyDown={event => { if (event.key === 'Escape' && pickerOpen) { event.stopPropagation(); closePicker() } }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setPickerOpen(false) }}>
+      {onReply && <button type="button" onClick={() => onReply(message.id)}><Reply size={15} aria-hidden="true" />{labels.reply}</button>}
+      {canReact && <button ref={pickerButton} type="button" aria-label={labels.addReaction} title={labels.addReaction} aria-expanded={pickerOpen} aria-controls={pickerOpen ? pickerId : undefined} aria-disabled={reacting} onClick={() => { if (!reacting) setPickerOpen(value => !value) }}><SmilePlus size={17} aria-hidden="true" /></button>}
+      {canEdit && <button type="button" onClick={() => { setEditDraft(editDocument(message)); setEditing(true); setPickerOpen(false); setError(false) }} disabled={Boolean(busy)}>{labels.edit}</button>}
+      {canDelete && <button type="button" onClick={() => { setConfirm('message'); setPickerOpen(false) }} disabled={Boolean(busy)}>{labels.deleteMessage}</button>}
+      {canReact && pickerOpen && <div className="room-message__picker-row"><div ref={pickerGroup} className="room-message__picker" id={pickerId} role="group" aria-label={labels.reactions}>
+        {Object.entries(ROOM_REACTIONS).map(([emoji, glyph]) => <button key={emoji} type="button" aria-label={reactionLabel(emoji)} title={reactionLabel(emoji)} aria-pressed={reactions.some(reaction => reaction.emoji === emoji && reaction.mine)} onClick={() => void changeReaction(emoji)}>{glyph}</button>)}
+      </div></div>}
+    </div>}
     {error && <p className="room-chat__error" role="alert">{labels[error] || labels.error} <button type="button" onClick={() => setError(false)}>{labels.close}</button></p>}
   </article>
 }

@@ -4,16 +4,30 @@ import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import { Color, FontSize, TextStyle } from '@tiptap/extension-text-style'
 import { ALargeSmall, ArrowUp, Baseline, Eraser, IndentDecrease, IndentIncrease, List, ListOrdered, Maximize2, Minimize2, Paperclip, Redo2, Smile, Type, Undo2, X } from 'lucide-react'
-import { RoomDocument, RoomSticker } from './RoomMessage'
-import { EMPTY_ROOM_DOCUMENT, ROOM_FONT_SIZES, ROOM_LIST_DEPTH, ROOM_STICKERS, ROOM_TEXT_COLORS, normalizeRoomDocument, roomDocumentHasContent, roomDocumentText } from '../lib/roomDocument'
+import { RoomSticker } from './RoomMessage'
+import RoomQuote from './RoomQuote'
+import { EMPTY_ROOM_DOCUMENT, ROOM_FONT_SIZES, ROOM_LIST_DEPTH, ROOM_STICKERS, ROOM_TEXT_COLORS, ROOM_TEXT_COLOR_NAMES, normalizeRoomDocument, roomDocumentHasContent, roomDocumentText } from '../lib/roomDocument'
 import { discardRoomFile, uploadRoomFile, validateRoomFile } from '../lib/roomChat'
 
 const FORMATTING_KEY = 'icue.room.formatting'
 const SIZES = [['small', ROOM_FONT_SIZES.small], ['normal', null], ['large', ROOM_FONT_SIZES.large], ['huge', ROOM_FONT_SIZES.huge]]
+// Keep canonical palette values in the document and let CSS adapt their contrast.
+const RoomColor = Color.extend({
+  addGlobalAttributes() {
+    const [style] = this.parent()
+    return [{ ...style, attributes: { color: {
+      ...style.attributes.color,
+      renderHTML: ({ color }) => {
+        const name = ROOM_TEXT_COLOR_NAMES[color]
+        return name ? { style: `color: ${color}`, 'data-room-color': name } : {}
+      },
+    } } }]
+  },
+})
 const isShortcut = event => (event.metaKey || event.ctrlKey) && event.shiftKey && event.key?.toLowerCase() === 'x'
 const shortcutKey = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '') ? '⌘' : 'Ctrl'
 const formattingPreference = () => {
-  try { return typeof localStorage === 'undefined' || localStorage.getItem(FORMATTING_KEY) !== 'closed' } catch { return true }
+  try { return typeof localStorage !== 'undefined' && localStorage.getItem(FORMATTING_KEY) === 'open' } catch { return false }
 }
 const rememberFormatting = open => {
   try { if (typeof localStorage !== 'undefined') localStorage.setItem(FORMATTING_KEY, open ? 'open' : 'closed') } catch { /* Keep the choice for this visit when storage is blocked. */ }
@@ -25,10 +39,10 @@ const listDepth = editor => {
   return depth
 }
 
-export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, labels, archived, editing = false, onCancel }) {
+export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, labels, archived, editing = false, onCancel, quote, onClearQuote }) {
   const [stickersOpen, setStickersOpen] = useState(false), [upload, setUpload] = useState(null), [error, setError] = useState('')
   const [formatting, setFormatting] = useState(formattingPreference), [expanded, setExpanded] = useState(false), [menu, setMenu] = useState(null)
-  const fileInput = useRef(null), uploadController = useRef(null), alive = useRef(true), editorBox = useRef(null)
+  const fileInput = useRef(null), uploadController = useRef(null), alive = useRef(true)
   const latest = useRef({ draft, onDraft, onSend, sending, archived, upload, editing })
   useEffect(() => { latest.current = { draft, onDraft, onSend, sending, archived, upload, editing } }, [draft, onDraft, onSend, sending, archived, upload, editing])
   useEffect(() => { alive.current = true; return () => { alive.current = false; uploadController.current?.abort() } }, [])
@@ -39,15 +53,16 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
     return () => document.removeEventListener('pointerdown', close)
   }, [menu])
   const pending = draft.pending
-  const placeholder = labels.formatHint ? labels.formatHint.replace('{key}', shortcutKey()) : labels.editor
+  const formatHint = labels.formatHint?.replace('{key}', shortcutKey())
   const editor = useEditor({
-    extensions: [StarterKit.configure({ blockquote: false, code: false, codeBlock: false, heading: false, horizontalRule: false, link: false, hardBreak: false }), TextStyle, Color, FontSize, Placeholder.configure({ placeholder })],
+    extensions: [StarterKit.configure({ blockquote: false, code: false, codeBlock: false, heading: false, horizontalRule: false, link: false, hardBreak: false }), TextStyle, RoomColor, FontSize, Placeholder.configure({ placeholder: labels.editor })],
     content: draft.document || EMPTY_ROOM_DOCUMENT,
     immediatelyRender: false,
     shouldRerenderOnTransaction: true,
     onUpdate: ({ editor }) => {
       const document = editor.getJSON()
-      latest.current.onDraft({ ...latest.current.draft, document })
+      latest.current.draft = { ...latest.current.draft, document }
+      latest.current.onDraft(latest.current.draft)
       try { normalizeRoomDocument(document); setError('') }
       catch (cause) { setError(cause?.message === 'ROOM_LENGTH' ? 'tooLong' : 'tooComplex') }
     },
@@ -93,7 +108,8 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
         const ready = await uploadRoomFile(roomId, file, crypto.randomUUID(), { signal: controller.signal })
         if (!alive.current || controller.signal.aborted) { void discardRoomFile(roomId, ready.id).catch(() => {}); break }
         const current = latest.current
-        current.onDraft({ ...current.draft, files: [...(current.draft.files || []), ready] })
+        current.draft = { ...current.draft, files: [...(current.draft.files || []), ready] }
+        current.onDraft(current.draft)
       } catch { if (alive.current && !controller.signal.aborted) setError('badFile'); break }
     }
     if (alive.current) setUpload(null)
@@ -108,28 +124,45 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
   const length = roomDocumentText(draft.document).length
   const canSend = editing
     ? !sending && length <= 4000 && (roomDocumentHasContent(draft.document) || draft.stickers?.length)
-    : !archived && !upload && !sending && length <= 4000 && (pending || roomDocumentHasContent(draft.document) || draft.sticker || draft.files?.length)
+    : !archived && !upload && !sending && length <= 4000 &&
+      (pending || ((draft.replyToId == null || quote) && (roomDocumentHasContent(draft.document) || draft.sticker || draft.files?.length)))
   const submitLabel = editing ? (sending ? labels.sending : labels.saveEdit) : sending ? labels.sending : pending ? labels.retry : labels.send
   const locked = !editor || Boolean(pending || sending || archived)
   const run = command => { if (editor) command(editor.chain().focus()).run(); setMenu(null) }
-  const toggleFormatting = () => setFormatting(value => { rememberFormatting(!value); return !value })
+  const toggleFormatting = () => {
+    if (formatting) setExpanded(false)
+    setFormatting(!formatting)
+    rememberFormatting(!formatting)
+    setMenu(null)
+  }
   const depth = editor ? listDepth(editor) : 0
   const style = editor?.getAttributes('textStyle') || {}
   const tool = (key, label, icon, { active, disabled, onClick, ...rest }) => <button key={key} type="button" aria-label={label} title={label} aria-pressed={active === undefined ? undefined : Boolean(active)} disabled={locked || disabled} onMouseDown={event => event.preventDefault()} onClick={onClick} {...rest}>{icon}</button>
   const marks = [['bold', <b key="b">B</b>], ['italic', <i key="i">I</i>], ['underline', <u key="u">U</u>], ['strike', <s key="s">S</s>]]
   return <form className={`room-composer${expanded ? ' room-composer--expanded' : ''}`} onSubmit={event => { event.preventDefault(); if (canSend) onSend() }}
-    onKeyDown={event => { if (isShortcut(event)) { event.preventDefault(); toggleFormatting(); setMenu(null) } else if (event.key === 'Escape' && menu) { event.stopPropagation(); setMenu(null) } }}>
-    {pending && <div className="room-composer__pending"><p role="status">{labels.failed}</p><RoomDocument document={pending.document} labels={labels} /></div>}
+    onKeyDown={event => { if (isShortcut(event)) { event.preventDefault(); toggleFormatting() } else if (event.key === 'Escape' && menu) { event.stopPropagation(); setMenu(null) } }}>
+    {pending && !sending && <p className="room-composer__pending" role="status">{labels.failed}</p>}
     {error && <p className="room-chat__error" role="alert">{labels[error]} <button type="button" onClick={() => setError('')}>{labels.close}</button></p>}
-    <div className="room-composer__toolbar" role="toolbar" aria-label={labels.editor}>
-      <button type="button" aria-label={labels.stickers} title={labels.stickers} aria-expanded={stickersOpen} disabled={Boolean(pending || sending || archived)} onClick={() => setStickersOpen(value => !value)}><Smile size={19} aria-hidden="true" /></button>
-      {!editing && <button type="button" aria-label={labels.attach} title={labels.attach} disabled={Boolean(upload || pending || sending || archived || draft.files?.length >= 5)} onClick={() => fileInput.current?.click()}><Paperclip size={19} aria-hidden="true" /></button>}
-      {!editing && <input ref={fileInput} type="file" accept=".png,.jpg,.jpeg,.webp,.mp4" multiple hidden onChange={chooseFiles} />}
-      <button type="button" className="room-composer__format-toggle" aria-label={labels.formatting} title={`${labels.formatting} (${shortcutKey()} + Shift + X)`} aria-pressed={formatting} aria-controls={`room-format-${roomId}${editing ? '-edit' : ''}`} onClick={() => { toggleFormatting(); setMenu(null) }}><Type size={19} aria-hidden="true" /></button>
-      <span />
-    </div>
+    {draft.replyToId != null && !editing && <div className="room-composer__quote" role="group" aria-label={labels.replyingTo}>
+      <RoomQuote quote={quote} labels={labels} />
+      <button type="button" aria-label={labels.dismissQuote} title={labels.dismissQuote} disabled={Boolean(pending || sending)} onClick={onClearQuote}><X size={17} aria-hidden="true" /></button>
+    </div>}
     {stickersOpen && <div className="room-composer__stickers" role="group" aria-label={labels.stickers}>{ROOM_STICKERS.map(name => <button type="button" key={name} onClick={() => { onDraft(editing ? { ...draft, stickers: [...(draft.stickers || []), name] } : { ...draft, sticker: name }); setStickersOpen(false) }} aria-label={labels[name]}><RoomSticker name={name} label={labels[name]} /></button>)}</div>}
-    <div className="room-composer__editor" ref={editorBox}><EditorContent editor={editor} /></div>
+    {draft.sticker && !editing && <div className="room-composer__sticker"><RoomSticker name={draft.sticker} label={labels[draft.sticker]} /><button type="button" aria-label={labels.remove} disabled={Boolean(pending || sending || archived)} onClick={() => onDraft({ ...draft, sticker: null })}><X size={16} aria-hidden="true" /></button></div>}
+    {editing && draft.stickers?.map((name, index) => <div className="room-composer__sticker" key={`${name}-${index}`}><RoomSticker name={name} label={labels[name]} /><button type="button" aria-label={labels.remove} disabled={Boolean(sending)} onClick={() => onDraft({ ...draft, stickers: draft.stickers.filter((_, item) => item !== index) })}><X size={16} aria-hidden="true" /></button></div>)}
+    {!editing && draft.files?.length > 0 && <div className="room-composer__files">{draft.files.map(file => <span key={file.id}><span>{file.name}</span><button type="button" disabled={Boolean(pending || sending || archived)} aria-label={`${labels.remove}: ${file.name}`} onClick={() => removeFile(file)}><X size={14} aria-hidden="true" /></button></span>)}</div>}
+    {!editing && upload && <div className="room-composer__upload" role="status"><span>{labels.uploading}: {upload}</span><button type="button" onClick={() => uploadController.current?.abort()}>{labels.cancelUpload}</button></div>}
+    <div className="room-composer__row">
+      <div className="room-composer__editor"><EditorContent editor={editor} /></div>
+      <div className="room-composer__toolbar" role="group" aria-label={labels.composerActions}>
+        <button type="button" aria-label={labels.stickers} title={labels.stickers} aria-expanded={stickersOpen} disabled={Boolean(pending || sending || archived)} onClick={() => setStickersOpen(value => !value)}><Smile size={19} aria-hidden="true" /></button>
+        {!editing && <button type="button" aria-label={labels.attach} title={labels.files} disabled={Boolean(upload || pending || sending || archived || draft.files?.length >= 5)} onClick={() => fileInput.current?.click()}><Paperclip size={19} aria-hidden="true" /></button>}
+        {!editing && <input ref={fileInput} type="file" accept=".png,.jpg,.jpeg,.webp,.mp4" multiple hidden onChange={chooseFiles} />}
+        <button type="button" className="room-composer__format-toggle" aria-label={labels.formatting} title={formatHint} aria-pressed={formatting} aria-controls={formatting ? `room-format-${roomId}${editing ? '-edit' : ''}` : undefined} onClick={toggleFormatting}><Type size={19} aria-hidden="true" /></button>
+        {editing && <button type="button" aria-label={labels.cancel} title={labels.cancel} onClick={onCancel} disabled={Boolean(sending)}><X size={19} aria-hidden="true" /></button>}
+        <button className="room-chat__primary room-composer__send" type="submit" disabled={!canSend} aria-label={submitLabel} title={pending ? submitLabel : labels.keyboard}><ArrowUp size={20} aria-hidden="true" /><span>{submitLabel}</span></button>
+      </div>
+    </div>
     {formatting && <div className="room-composer__format" id={`room-format-${roomId}${editing ? '-edit' : ''}`} role="toolbar" aria-label={labels.formatting}>
       {marks.map(([mark, icon]) => tool(mark, labels[mark], icon, { active: editor?.isActive(mark), onClick: () => run(chain => chain.toggleMark(mark)) }))}
       <span className="room-composer__menu-anchor">
@@ -153,13 +186,8 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
       {tool('undo', labels.undo, <Undo2 size={18} aria-hidden="true" />, { disabled: !editor?.can().undo(), onClick: () => run(chain => chain.undo()) })}
       {tool('redo', labels.redo, <Redo2 size={18} aria-hidden="true" />, { disabled: !editor?.can().redo(), onClick: () => run(chain => chain.redo()) })}
       <span />
-      <button type="button" aria-label={expanded ? labels.collapse : labels.expand} title={expanded ? labels.collapse : labels.expand} aria-pressed={expanded} onClick={() => { if (editorBox.current) editorBox.current.style.height = ''; setExpanded(value => !value) }}>{expanded ? <Minimize2 size={18} aria-hidden="true" /> : <Maximize2 size={18} aria-hidden="true" />}</button>
+      <button type="button" aria-label={expanded ? labels.collapse : labels.expand} title={expanded ? labels.collapse : labels.expand} aria-pressed={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? <Minimize2 size={18} aria-hidden="true" /> : <Maximize2 size={18} aria-hidden="true" />}</button>
     </div>}
-    {draft.sticker && !pending && !editing && <div className="room-composer__sticker"><RoomSticker name={draft.sticker} label={labels[draft.sticker]} /><button type="button" aria-label={labels.remove} disabled={Boolean(sending || archived)} onClick={() => onDraft({ ...draft, sticker: null })}><X size={16} aria-hidden="true" /></button></div>}
-    {editing && draft.stickers?.map((name, index) => <div className="room-composer__sticker" key={`${name}-${index}`}><RoomSticker name={name} label={labels[name]} /><button type="button" aria-label={labels.remove} disabled={Boolean(sending)} onClick={() => onDraft({ ...draft, stickers: draft.stickers.filter((_, item) => item !== index) })}><X size={16} aria-hidden="true" /></button></div>)}
-    {!editing && draft.files?.length > 0 && <div className="room-composer__files">{draft.files.map(file => <span key={file.id}><span>{file.name}</span><button type="button" disabled={Boolean(pending || sending || archived)} aria-label={`${labels.remove}: ${file.name}`} onClick={() => removeFile(file)}><X size={14} aria-hidden="true" /></button></span>)}</div>}
-    {!editing && upload && <div className="room-composer__upload" role="status"><span>{labels.uploading}: {upload}</span><button type="button" onClick={() => uploadController.current?.abort()}>{labels.cancelUpload}</button></div>}
-    <footer><small>{labels.keyboard}<span>{length}/4,000 {labels.count}</span></small>{editing && <button type="button" onClick={onCancel} disabled={Boolean(sending)}>{labels.cancel}</button>}<button className="room-chat__primary room-composer__send" type="submit" disabled={!canSend} aria-label={submitLabel}><ArrowUp size={20} aria-hidden="true" />{submitLabel}</button></footer>
-    {!editing && <p className="room-composer__limits">{labels.files}</p>}
+    {length >= 3800 && <small className="room-composer__count">{length}/4,000 {labels.count}</small>}
   </form>
 }

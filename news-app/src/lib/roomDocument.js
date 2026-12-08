@@ -2,6 +2,7 @@ export const ROOM_STICKERS = ['wave', 'celebrate', 'heart']
 export const EMPTY_ROOM_DOCUMENT = { type: 'doc', content: [{ type: 'paragraph' }] }
 // Colours and sizes must match icue_rooms.validate_document exactly.
 export const ROOM_TEXT_COLORS = { red: '#b42318', orange: '#c4320a', amber: '#a15c07', green: '#067647', blue: '#175cd3', purple: '#6927da', pink: '#c11574', gray: '#475467' }
+export const ROOM_TEXT_COLOR_NAMES = Object.fromEntries(Object.entries(ROOM_TEXT_COLORS).map(([name, color]) => [color, name]))
 export const ROOM_FONT_SIZES = { small: '11px', large: '17px', huge: '22px' }
 export const ROOM_LIST_DEPTH = 3
 const simpleMarks = new Set(['bold', 'italic', 'underline', 'strike'])
@@ -97,10 +98,4 @@ export function mergeRoomMessages(previous, incoming) {
     const first = BigInt(a.id), second = BigInt(b.id)
     return first < second ? -1 : first > second ? 1 : 0
   })
-}
-
-export function applyRoomSnapshot(previous, snapshot, older = false) {
-  if (!Array.isArray(snapshot?.messages) || snapshot.messages.some(message => !/^\d+$/.test(String(message.id)))) throw new Error('ROOM_RESPONSE')
-  const gap = !older && previous.messages.length > 0 && snapshot.messages.length >= 50 && !snapshot.messages.some(message => previous.messages.some(old => String(old.id) === String(message.id)))
-  return { messages: mergeRoomMessages(gap ? [] : previous.messages, snapshot.messages), has_more: older || gap || !previous.messages.length ? Boolean(snapshot.has_more) : previous.has_more }
 }

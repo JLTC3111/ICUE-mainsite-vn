@@ -1,20 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, Hash, LockKeyhole, MessageSquare, Plus, Settings2, ShieldCheck, Users, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Hash, LockKeyhole, MessageSquare, Plus, Settings2, ShieldCheck, SquarePlus, Users, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
+import { useNewsroomTheme } from '../context/NewsroomThemeContext'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
+import useMediaQuery from '../hooks/useMediaQuery'
+import useRoomScroll from '../hooks/useRoomScroll'
 import ChatHeader from '../components/ChatHeader'
+import NewsroomThemeToggle from '../components/NewsroomThemeToggle'
 import LatticeLoader from '../../../shared/ui/LatticeLoader.jsx'
 import RoomMessage from '../components/RoomMessage'
 import RoomComposer from '../components/RoomComposer'
 import { roomChatCopy } from '../lib/roomChatCopy'
-import { recordRoomNetwork, roomChatRpc } from '../lib/roomChat'
-import { applyRoomSnapshot, EMPTY_ROOM_DOCUMENT, mergeRoomMessages, normalizeRoomDocument, roomDocumentHasContent } from '../lib/roomDocument'
+import { recordRoomNetwork, roomChatRpc, subscribeRoomActivity } from '../lib/roomChat'
+import { EMPTY_ROOM_DOCUMENT, mergeRoomMessages, normalizeRoomDocument, roomDocumentHasContent } from '../lib/roomDocument'
+import { createRoomRefresher, quoteFromRoomMessage, readRoomHistory, refreshRoomTimeline } from '../lib/roomTimeline'
 import './ChatRooms.css'
 
-const newDraft = () => ({ document: EMPTY_ROOM_DOCUMENT, sticker: null, files: [], pending: null })
-const emptyThread = () => ({ messages: [], has_more: false })
+const newDraft = () => ({ document: EMPTY_ROOM_DOCUMENT, sticker: null, files: [], pending: null, replyToId: null })
+const emptyThread = () => ({ messages: [], has_more: false, revision: null })
+const roomPageReader = (id, signal) => before => roomChatRpc('messages', { p_room_id: id, ...(before == null ? {} : { p_before: before }) }, { signal })
 const chatMemberRoles = new Set(['member', 'author', 'manager', 'admin', 'owner'])
 const peerName = item => personName(item.peer?.full_name, item.peer?.display_name, item.peer?.email)
 const roomLabel = (item, labels) => item.kind === 'members' ? labels.members : item.kind === 'dm' ? item.peer?.alias || peerName(item) || labels.direct : item.name
@@ -235,17 +241,82 @@ function AccountSummary({ account, user, profile, locale, labels, alias, onAlias
   </section>
 }
 
+function RoomDirectory({ people, currentDirect, userId, labels, availability, onStatus, onDirect, opening, error, onClose }) {
+  const dialog = useRef(null)
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => element?.close()
+  }, [])
+  return <dialog ref={dialog} className="room-manager room-directory" aria-labelledby="room-directory-title"
+    onCancel={event => { event.preventDefault(); onClose() }}>
+    <header><h2 id="room-directory-title">{labels.directory}</h2><button type="button" autoFocus onClick={onClose} aria-label={labels.close}><X size={18} aria-hidden="true" /></button></header>
+    <div className="room-chat__status" role="group" aria-label={labels.setStatus}>
+      {['available', 'busy'].map(status => <button key={status} type="button" aria-pressed={availability === status} onClick={() => onStatus(status)}>{labels[status]}</button>)}
+    </div>
+    {error && <p className="room-chat__error" role="alert">{labels.dmError}</p>}
+    <ul className="room-chat__members" aria-label={labels.directory}>{people.map(person => {
+      const status = labels[person.status] || labels.offline, name = person.alias || person.name || person.email
+      const content = <><span className="room-chat__presence" data-status={person.status} aria-hidden="true" />
+        <span><strong>{name}</strong>{person.alias && person.name && <small className="room-chat__realname">{person.name}</small>}
+          {person.email && <small>{person.email}</small>}<small>{status}</small></span></>
+      return <li key={person.id}>{person.id === userId ? content : <button type="button" className="room-chat__member"
+        aria-label={`${labels.messagePerson}: ${name}, ${status}`} aria-pressed={currentDirect === person.id} disabled={Boolean(opening)} onClick={() => onDirect(person.id)}>{content}</button>}</li>
+    })}</ul>
+  </dialog>
+}
+
 function RoomWorkspace({ userId, user, profile, locale, labels }) {
-  const [bootstrap, setBootstrap] = useState(null), [selectedId, setSelectedId] = useState(''), [threads, setThreads] = useState({}), [drafts, setDrafts] = useState({})
-  const [loading, setLoading] = useState(true), [error, setError] = useState(false), [denied, setDenied] = useState(false), [revision, setRevision] = useState(0), [sending, setSending] = useState(null), [older, setOlder] = useState(false), [panel, setPanel] = useState(null)
-  const [directory, setDirectory] = useState([]), [availability, setAvailability] = useState('available'), [presenceTick, setPresenceTick] = useState(0), [opening, setOpening] = useState(null), [directError, setDirectError] = useState(false)
-  const [sidebarWidth, setSidebarWidth] = useState(() => { const saved = Number(stored('icue.room.sidebar', '')); return saved >= sidebarLimits.min && saved <= sidebarLimits.max ? saved : sidebarLimits.start })
-  const resizeSidebar = next => { const width = clampSidebar(next); setSidebarWidth(width); remember('icue.room.sidebar', String(width)) }
-  const alive = useRef(true), selectedRef = useRef(selectedId), draftsRef = useRef(drafts), sendingRef = useRef(false), openingRef = useRef(false), lastNetwork = useRef(0), viewRef = useRef(null), sendController = useRef(null), scrollRestore = useRef(null), availabilityRef = useRef('available')
-  useEffect(() => { alive.current = true; return () => { alive.current = false; sendController.current?.abort() } }, [])
+  const [bootstrap, setBootstrap] = useState(null)
+  const [selectedId, setSelectedId] = useState('')
+  const [threads, setThreads] = useState({})
+  const [drafts, setDrafts] = useState({})
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
+  const [denied, setDenied] = useState(false)
+  const [sending, setSending] = useState(() => new Set())
+  const [older, setOlder] = useState(false)
+  const [panel, setPanel] = useState(null)
+  const [directory, setDirectory] = useState([])
+  const [availability, setAvailability] = useState('available')
+  const [presenceTick, setPresenceTick] = useState(0)
+  const [opening, setOpening] = useState(null)
+  const [directError, setDirectError] = useState(false)
+  const [threadOpen, setThreadOpen] = useState(false)
+  const [jump, setJump] = useState(null)
+  const [jumpError, setJumpError] = useState(false)
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = Number(stored('icue.room.sidebar', ''))
+    return saved >= sidebarLimits.min && saved <= sidebarLimits.max ? saved : sidebarLimits.start
+  })
+  const mobile = useMediaQuery('(max-width: 760px)')
+  const alive = useRef(true), selectedRef = useRef(''), threadsRef = useRef({}), draftsRef = useRef({})
+  const allowedRef = useRef(new Set()), sends = useRef(new Map()), history = useRef(null), refresh = useRef(null)
+  const openingRef = useRef(false), lastNetwork = useRef(0), availabilityRef = useRef('available')
+  const sidebar = useRef(null), heading = useRef(null), focusAfterNavigation = useRef(false)
+
+  const room = bootstrap?.rooms.find(item => item.id === selectedId)
+  const roomId = room?.id
+  const roomActions = Boolean(roomId && room.kind !== 'dm')
+  const current = roomId ? threads[roomId] : null
+  const draft = drafts[selectedId] || newDraft()
+  const threadVisible = !mobile || threadOpen
+  const { viewRef, remember: rememberScroll } = useRoomScroll(roomId, current?.messages, threadVisible, jump)
+  const requestRefresh = useCallback(() => refresh.current?.(), [])
+
+  useEffect(() => {
+    alive.current = true
+    const activeSends = sends.current
+    return () => {
+      alive.current = false
+      history.current?.abort()
+      for (const controller of activeSends.values()) controller.abort()
+    }
+  }, [])
+
   useEffect(() => {
     if (!chatMemberRoles.has(bootstrap?.account?.role)) return undefined
-    let disposed = false, timer = 0, current
+    let disposed = false, timer = 0, currentRequest
     const stop = () => { clearTimeout(timer); timer = 0 }
     const beat = () => {
       stop()
@@ -258,114 +329,254 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
       })
       return controller
     }
-    const resume = () => { current?.abort(); current = beat() }
+    const resume = () => { currentRequest?.abort(); currentRequest = beat() }
     resume()
     document.addEventListener('visibilitychange', resume)
-    return () => { disposed = true; stop(); current?.abort(); document.removeEventListener('visibilitychange', resume) }
+    return () => { disposed = true; stop(); currentRequest?.abort(); document.removeEventListener('visibilitychange', resume) }
   }, [bootstrap?.account?.role, presenceTick])
-  useEffect(() => { selectedRef.current = selectedId }, [selectedId])
+
   const updateDraft = useCallback((id, next) => {
-    if (!alive.current) return
+    if (!alive.current || !allowedRef.current.has(id)) return
     draftsRef.current = { ...draftsRef.current, [id]: next }
     setDrafts(draftsRef.current)
   }, [])
-  const applyThread = useCallback((id, snapshot, earlier = false) => {
-    if (!alive.current) return
-    setThreads(previous => ({ ...previous, [id]: applyRoomSnapshot(previous[id] || emptyThread(), snapshot, earlier) }))
+
+  const updateThread = useCallback((id, next) => {
+    if (!alive.current || !allowedRef.current.has(id)) return
+    threadsRef.current = { ...threadsRef.current, [id]: next }
+    setThreads(threadsRef.current)
     const pending = draftsRef.current[id]?.pending
-    if (pending && snapshot.messages.some(message => message.client_id === pending.id && message.user_id === userId)) updateDraft(id, newDraft())
+    if (pending && next.messages.some(message => message.client_id === pending.id && message.user_id === userId)) updateDraft(id, newDraft())
   }, [updateDraft, userId])
 
+  const pruneRooms = useCallback(allowed => {
+    allowedRef.current = allowed
+    for (const [id, controller] of sends.current) {
+      if (!allowed.has(id)) controller.abort()
+    }
+    if (Object.keys(threadsRef.current).some(id => !allowed.has(id))) {
+      threadsRef.current = Object.fromEntries(Object.entries(threadsRef.current).filter(([id]) => allowed.has(id)))
+      setThreads(threadsRef.current)
+    }
+    if (Object.keys(draftsRef.current).some(id => !allowed.has(id))) {
+      draftsRef.current = Object.fromEntries(Object.entries(draftsRef.current).filter(([id]) => allowed.has(id)))
+      setDrafts(draftsRef.current)
+    }
+  }, [])
+
   useEffect(() => {
-    let timer, controller, disposed = false, cycle = 0
-    const pause = () => { cycle++; clearTimeout(timer); controller?.abort() }
-    const poll = async () => {
-      pause()
-      if (disposed || document.hidden) return
-      const request = cycle
-      controller = new AbortController()
-      const currentController = controller
+    let timer, disposed = false
+    const refresher = createRoomRefresher(async signal => {
+      const currentRequest = () => !disposed && !signal.aborted && selectedRef.current === selectedId
+      let checkedAccount = false
       try {
-        const result = await roomChatRpc('bootstrap', {}, { signal: controller.signal })
-        if (disposed || currentController.signal.aborted) return
+        const result = await roomChatRpc('bootstrap', {}, { signal })
+        if (!currentRequest()) return
         if (!Array.isArray(result?.rooms) || result.account?.id !== userId) throw new Error('ROOM_RESPONSE')
+        checkedAccount = true
         setBootstrap(result); setDenied(false)
-        const allowed = new Set(result.rooms.map(room => room.id))
-        setThreads(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => allowed.has(id))))
-        const nextDrafts = Object.fromEntries(Object.entries(draftsRef.current).filter(([id]) => allowed.has(id)))
-        draftsRef.current = nextDrafts; setDrafts(nextDrafts)
-        if (Date.now() - lastNetwork.current > 60_000) { lastNetwork.current = Date.now(); void recordRoomNetwork({ signal: currentController.signal }).catch(() => {}) }
-        if (!allowed.has(selectedId)) setSelectedId((result.rooms.find(item => item.kind === 'members') || result.rooms[0])?.id || '')
-        else if (selectedId) {
-          const snapshot = await roomChatRpc('messages', { p_room_id: selectedId }, { signal: controller.signal })
-          if (disposed || currentController.signal.aborted) return
-          applyThread(selectedId, snapshot)
+        const allowed = new Set(result.rooms.map(item => item.id))
+        pruneRooms(allowed)
+        if (Date.now() - lastNetwork.current > 60_000) {
+          lastNetwork.current = Date.now()
+          void recordRoomNetwork({ signal }).catch(() => {})
+        }
+        if (!allowed.has(selectedId)) {
+          history.current?.abort()
+          history.current = null
+          setOlder(false)
+          const next = (result.rooms.find(item => item.kind === 'members') || result.rooms[0])?.id || ''
+          selectedRef.current = next
+          setSelectedId(next)
+          if (!next) setThreadOpen(false)
+        } else {
+          const previous = threadsRef.current[selectedId]
+          const snapshot = await refreshRoomTimeline(roomPageReader(selectedId, signal), previous)
+          if (!currentRequest()) return
+          if (threadsRef.current[selectedId] === previous) updateThread(selectedId, snapshot)
         }
         setError(false)
       } catch (cause) {
-        if (!disposed && !currentController.signal.aborted) {
-          if (cause?.code === '42501') { setBootstrap(null); setThreads({}); setDrafts({}); draftsRef.current = {}; setDenied(true); setPanel(null) }
-          setError(true)
+        if (!currentRequest()) return
+        if (cause?.code === '42501') {
+          if (checkedAccount) {
+            pruneRooms(new Set([...allowedRef.current].filter(id => id !== selectedId)))
+            history.current?.abort()
+            setBootstrap(previous => previous && { ...previous, rooms: previous.rooms.filter(item => item.id !== selectedId) })
+            setThreadOpen(false)
+          } else {
+            pruneRooms(new Set())
+            setBootstrap(null)
+          }
+          setDenied(true)
+          setPanel(null)
         }
+        setError(true)
       } finally {
-        if (!disposed && request === cycle && !currentController.signal.aborted) { setLoading(false); timer = setTimeout(poll, 2500) }
+        if (!disposed && !signal.aborted && !document.hidden) {
+          setLoading(false)
+          clearTimeout(timer)
+          timer = setTimeout(request, 2500)
+        }
       }
+    })
+    function request() {
+      clearTimeout(timer)
+      return document.hidden ? undefined : refresher.refresh()
     }
-    const resume = () => { if (document.hidden) pause(); else void poll() }
-    void poll()
-    document.addEventListener('visibilitychange', resume); window.addEventListener('online', resume); window.addEventListener('pageshow', resume)
-    return () => { disposed = true; pause(); document.removeEventListener('visibilitychange', resume); window.removeEventListener('online', resume); window.removeEventListener('pageshow', resume) }
-  }, [userId, selectedId, revision, applyThread])
+    const resume = () => {
+      if (document.hidden) {
+        clearTimeout(timer)
+        refresher.pause()
+      } else void request()
+    }
+    refresh.current = request
+    void request()
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('online', resume)
+    window.addEventListener('pageshow', resume)
+    return () => {
+      disposed = true
+      clearTimeout(timer)
+      refresher.dispose()
+      refresh.current = null
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('online', resume)
+      window.removeEventListener('pageshow', resume)
+    }
+  }, [userId, selectedId, pruneRooms, updateThread])
 
-  const room = bootstrap?.rooms.find(item => item.id === selectedId)
-  const current = room ? threads[room.id] : null, draft = drafts[selectedId] || newDraft()
-  const messageCount = current?.messages.length
   useEffect(() => {
-    const view = viewRef.current
-    const restore = scrollRestore.current
-    scrollRestore.current = null
-    if (view && restore?.id === selectedId) { view.scrollTop = restore.top + view.scrollHeight - restore.height; return }
-    if (view && (view.scrollHeight - view.scrollTop - view.clientHeight < 220 || view.scrollTop === 0)) view.scrollTop = view.scrollHeight
-  }, [selectedId, messageCount])
+    if (!roomActions) return undefined
+    return subscribeRoomActivity(roomId, requestRefresh)
+  }, [roomActions, roomId, requestRefresh])
+
+  useLayoutEffect(() => {
+    if (!mobile || !focusAfterNavigation.current) return
+    const target = threadOpen ? heading.current : sidebar.current?.querySelector('[aria-pressed="true"]')
+    if (target) {
+      focusAfterNavigation.current = false
+      target.focus()
+    }
+  }, [mobile, threadOpen, roomId])
+
+  function cancelHistory() {
+    history.current?.abort()
+    history.current = null
+    setOlder(false)
+    setJumpError(false)
+  }
+
+  function selectConversation(id) {
+    cancelHistory()
+    selectedRef.current = id
+    focusAfterNavigation.current = mobile
+    setSelectedId(id)
+    setThreadOpen(true)
+    setPanel(null)
+  }
+
+  function showConversations() {
+    cancelHistory()
+    focusAfterNavigation.current = true
+    setThreadOpen(false)
+    setPanel(null)
+  }
+
+  function resizeSidebar(next) {
+    const width = clampSidebar(next)
+    setSidebarWidth(width)
+    remember('icue.room.sidebar', String(width))
+  }
+
+  function mergeMessage(id, message) {
+    const previous = threadsRef.current[id] || emptyThread()
+    updateThread(id, { ...previous, revision: null, messages: mergeRoomMessages(previous.messages, [message]) })
+  }
 
   async function send() {
     const id = selectedRef.current, saved = draftsRef.current[id] || newDraft()
-    if (!id || !room || readOnly(room) || sendingRef.current) return
+    if (id !== roomId || readOnly(room) || sends.current.has(id)) return
+    if (!saved.pending && saved.replyToId != null && !quoteForDraft) return
     let document
-    try { document = normalizeRoomDocument({ ...saved.document, content: [...saved.document.content, ...(saved.sticker ? [{ type: 'sticker', attrs: { name: saved.sticker } }] : [])] }) }
-    catch { setError(true); return }
-    if (!saved.pending && !roomDocumentHasContent(document) && !saved.files?.length) return
-    const pending = saved.pending || { id: crypto.randomUUID(), document, files: (saved.files || []).map(file => file.id) }
-    updateDraft(id, { ...saved, pending }); sendingRef.current = true; setSending(id)
-    const controller = new AbortController(); sendController.current = controller
     try {
-      const data = await roomChatRpc('send', { p_room_id: id, p_client_id: pending.id, p_document: pending.document, p_files: pending.files }, { signal: controller.signal })
+      document = normalizeRoomDocument({ ...saved.document, content: [...saved.document.content, ...(saved.sticker ? [{ type: 'sticker', attrs: { name: saved.sticker } }] : [])] })
+    } catch { setError(true); return }
+    if (!saved.pending && !roomDocumentHasContent(document) && !saved.files?.length) return
+    const pending = saved.pending || { id: crypto.randomUUID(), document, files: saved.files.map(file => file.id), replyToId: saved.replyToId }
+    const controller = new AbortController()
+    sends.current.set(id, controller)
+    setSending(previous => new Set(previous).add(id))
+    updateDraft(id, { ...saved, pending })
+    try {
+      const data = await roomChatRpc('send', {
+        p_room_id: id, p_client_id: pending.id, p_document: pending.document, p_files: pending.files,
+        ...(pending.replyToId == null ? {} : { p_reply_to_id: pending.replyToId }),
+      }, { signal: controller.signal })
       if (!alive.current || controller.signal.aborted) return
       if (!data?.message || data.message.client_id !== pending.id || data.message.user_id !== userId) throw new Error('ROOM_RESPONSE')
-      updateDraft(id, newDraft())
-      setThreads(previous => ({ ...previous, [id]: { ...(previous[id] || emptyThread()), messages: mergeRoomMessages(previous[id]?.messages || [], [data.message]) } }))
-      setError(false); setRevision(value => value + 1)
+      mergeMessage(id, data.message)
+      setError(false)
     } catch (cause) {
-      if (alive.current && !controller.signal.aborted) {
-        if (cause?.code === '42501') { setThreads(previous => ({ ...previous, [id]: emptyThread() })); updateDraft(id, newDraft()); setRevision(value => value + 1) }
-        setError(true)
+      if (alive.current && !controller.signal.aborted && draftsRef.current[id]?.pending?.id === pending.id) {
+        if (cause?.code === 'P0002') updateDraft(id, { ...saved, pending: null, replyUnavailable: true })
+        else if (cause?.code === '42501') setError(true)
       }
-    } finally { sendingRef.current = false; if (alive.current) setSending(null) }
-  }
-  async function loadEarlier() {
-    if (!current || older) return
-    const id = selectedId; setOlder(true)
-    try {
-      const data = await roomChatRpc('messages', { p_room_id: id, p_before: current.messages[0]?.id })
+    } finally {
+      sends.current.delete(id)
       if (alive.current) {
-        const view = viewRef.current
-        if (selectedRef.current === id && view) scrollRestore.current = { id, top: view.scrollTop, height: view.scrollHeight }
-        applyThread(id, data, true)
+        setSending(previous => {
+          const next = new Set(previous)
+          next.delete(id)
+          return next
+        })
+        void requestRefresh()
       }
     }
-    catch { if (alive.current) setError(true) }
-    finally { if (alive.current) setOlder(false) }
   }
+
+  async function loadEarlier(targetId = null) {
+    const id = selectedRef.current
+    const before = current?.messages[0]?.id
+    if (!before || id !== roomId || history.current) return
+    setJumpError(false)
+    const found = targetId != null && current.messages.find(message => String(message.id) === String(targetId))
+    if (found && !found.deleted_at) { setJump({ roomId: id, messageId: targetId }); return }
+    if (found || !current.has_more) {
+      if (targetId != null) { setJumpError(true); void requestRefresh() }
+      return
+    }
+    const controller = new AbortController()
+    history.current = controller
+    setOlder(true)
+    try {
+      const readPage = roomPageReader(id, controller.signal)
+      const page = await readRoomHistory(readPage, await readPage(before), targetId)
+      if (controller.signal.aborted || !alive.current || selectedRef.current !== id || !allowedRef.current.has(id)) return
+      const previous = threadsRef.current[id]
+      updateThread(id, {
+        ...page,
+        messages: mergeRoomMessages(page.messages, previous.messages),
+        revision: page.revision === previous.revision ? page.revision : null,
+      })
+      if (targetId != null) {
+        if (page.messages.some(message => String(message.id) === String(targetId) && !message.deleted_at)) setJump({ roomId: id, messageId: targetId })
+        else { setJumpError(true); void requestRefresh() }
+      }
+    } catch {
+      if (alive.current && !controller.signal.aborted) {
+        if (targetId != null) setJumpError(true)
+        else setError(true)
+        void requestRefresh()
+      }
+    } finally {
+      if (history.current === controller) {
+        history.current = null
+        if (alive.current) setOlder(false)
+      }
+    }
+  }
+
   async function openDirect(personId) {
     if (openingRef.current) return
     openingRef.current = true; setOpening(personId); setDirectError(false)
@@ -374,11 +585,25 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
       if (!alive.current) return
       const opened = data?.room
       if (opened?.kind !== 'dm' || !opened.id || opened.peer?.id !== personId) throw new Error('ROOM_RESPONSE')
-      setBootstrap(previous => previous && !previous.rooms.some(item => item.id === opened.id) ? { ...previous, rooms: [opened, ...previous.rooms] } : previous)
-      setSelectedId(opened.id); setPanel(null); setRevision(value => value + 1)
+      addConversation(opened)
     } catch { if (alive.current) setDirectError(true) }
     finally { openingRef.current = false; if (alive.current) setOpening(null) }
   }
+
+  function addConversation(opened) {
+    if (!opened.id) return
+    allowedRef.current.add(opened.id)
+    setBootstrap(previous => previous && !previous.rooms.some(item => item.id === opened.id) ? { ...previous, rooms: [opened, ...previous.rooms] } : previous)
+    selectConversation(opened.id)
+  }
+
+  function setReply(messageId) {
+    const saved = draftsRef.current[roomId] || newDraft()
+    if (saved.pending || sends.current.has(roomId)) return
+    updateDraft(roomId, { ...saved, replyToId: messageId, replyUnavailable: false })
+    viewRef.current?.parentElement.querySelector('.room-chat__thread > .room-composer .room-composer__input')?.focus({ preventScroll: true })
+  }
+
   const canManageRoom = Boolean(bootstrap?.can_manage && room && room.kind !== 'dm')
   const showDirectory = chatMemberRoles.has(bootstrap?.account?.role)
   const chooseStatus = next => {
@@ -390,51 +615,83 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
   const sharedRooms = bootstrap?.rooms.filter(item => item.kind !== 'dm') || []
   const directRooms = showDirectory ? bootstrap.rooms.filter(item => item.kind === 'dm') : []
   const statusOf = id => directory.find(person => person.id === id)?.status || 'offline'
-  const sharedNav = showDirectory && (sharedRooms.length > 1 || room?.kind === 'dm')
-  const roomButtons = sharedRooms.map(item => <button type="button" key={item.id} aria-pressed={item.id === selectedId} onClick={() => { setSelectedId(item.id); setPanel(null) }}>{roomMark(item, item.kind === 'members' ? 18 : 16)}<span><strong>{roomLabel(item, labels)}</strong><small>{roomDetail(item, labels)}</small></span></button>)
   const self = directory.find(person => person.id === userId)
-  const people = showDirectory ? [directoryPerson(self || { id: userId, display_name: bootstrap.account?.display_name }, { fullName: profile?.full_name, email: user?.email, status: availability, alias: bootstrap.alias ? bootstrap.alias.alias || '' : undefined }), ...directory.filter(person => person.id !== userId).map(person => directoryPerson(person))] : []
-  const createRoom = bootstrap?.can_manage ? <button type="button" aria-label={labels.newRoom} title={labels.newRoom} onClick={() => setPanel(panel === 'create' ? null : 'create')}><Plus size={18} aria-hidden="true" /></button> : null
-  const createStaff = bootstrap?.can_manage ? <button type="button" aria-label={labels.newStaffRoom} title={labels.newStaffRoom} onClick={() => setPanel(panel === 'staff' ? null : 'staff')}><Users size={18} aria-hidden="true" /></button> : null
+  const people = panel === 'directory' && showDirectory
+    ? [directoryPerson(self || { id: userId, display_name: bootstrap.account?.display_name }, {
+      fullName: profile?.full_name, email: user?.email, status: availability, alias: bootstrap.alias ? bootstrap.alias.alias || '' : undefined,
+    }), ...directory.filter(person => person.id !== userId).map(person => directoryPerson(person))]
+    : []
+  const togglePanel = name => setPanel(previous => previous === name ? null : name)
+  const messagesById = new Map(current?.messages.map(message => [String(message.id), message]))
+  const quoteForDraft = draft.replyUnavailable ? null : quoteFromRoomMessage(messagesById.get(String(draft.replyToId)))
+
   return <>
     {loading && !bootstrap && <div className="room-chat__notice"><LatticeLoader label={labels.checking} /></div>}
-    {error && <div className="room-chat__error" role="alert">{denied ? labels.denied : labels.error} <button type="button" onClick={() => setRevision(value => value + 1)}>{labels.retry}</button></div>}
-    {bootstrap && <div className={`room-chat__workspace${panel ? ' room-chat__workspace--panel' : ''}`} style={{ '--room-sidebar': `${sidebarWidth}px` }}>
-      <aside className={`room-chat__sidebar${showDirectory ? ' room-chat__sidebar--directory' : ''}`}>
-        {showDirectory ? <><div className="room-chat__sidebar-heading"><h2>{labels.directory}</h2></div><div className="room-chat__status" role="group" aria-label={labels.setStatus}><button type="button" aria-pressed={availability === 'available'} onClick={() => chooseStatus('available')}>{labels.available}</button><button type="button" aria-pressed={availability === 'busy'} onClick={() => chooseStatus('busy')}>{labels.busy}</button></div><ul className="room-chat__members" aria-label={labels.directory}>{people.map(person => {
-          const status = labels[person.status] || labels.offline, name = person.alias || person.name || person.email
-          const content = <><span className="room-chat__presence" data-status={person.status} aria-hidden="true" /><span><strong>{person.alias || person.name}</strong>{person.alias && person.name ? <small className="room-chat__realname">{person.name}</small> : null}{person.email ? <small>{person.email}</small> : null}<small>{status}</small></span></>
-          return <li key={person.id}>{person.id === userId ? content : <button type="button" className="room-chat__member" title={`${labels.messagePerson}: ${name}`} aria-label={`${labels.messagePerson}: ${name}, ${status}`} aria-pressed={room?.kind === 'dm' && room.peer?.id === person.id} disabled={Boolean(opening)} onClick={() => openDirect(person.id)}>{content}</button>}</li>
-        })}</ul>
-          <section className="room-chat__direct" aria-label={labels.directMessages}><h2>{labels.directMessages}</h2>
-            {directError && <p className="room-chat__error" role="alert">{labels.dmError}</p>}
-            {directRooms.length ? <ul>{directRooms.map(item => <li key={item.id}><button type="button" aria-pressed={item.id === selectedId} onClick={() => { setSelectedId(item.id); setPanel(null) }}><span className="room-chat__presence" data-status={statusOf(item.peer?.id)} aria-hidden="true" /><span><strong>{roomLabel(item, labels)}</strong><small>{labels[statusOf(item.peer?.id)]}</small></span></button></li>)}</ul> : <p>{labels.noDirect}</p>}
-          </section></> : <><div className="room-chat__sidebar-heading"><h2>{labels.rooms}</h2>{createRoom}</div><nav aria-label={labels.rooms}>{roomButtons}</nav>{!bootstrap.rooms.length && <p>{labels.noRooms}</p>}</>}
-        <AccountSummary account={bootstrap.account} user={user} profile={profile} locale={locale} labels={labels} alias={bootstrap.alias} onAlias={next => { setBootstrap(previous => previous && { ...previous, alias: next }); setPresenceTick(value => value + 1) }} />
-        <SidebarResize width={sidebarWidth} onWidth={resizeSidebar} label={labels.resize} />
-      </aside>
-      <div className="room-chat__main">
-      {room ? <section className="room-chat__thread" aria-label={roomLabel(room, labels)}><header className="room-chat__thread-heading">{sharedNav ? <nav aria-label={labels.rooms}>{roomButtons}</nav> : <div>{roomMark(room, room.kind === 'customers' || room.kind === 'dm' ? 20 : 22)}<span><h2>{roomLabel(room, labels)}</h2><small>{room.archived ? labels.archived : room.kind === 'members' ? labels.title : room.kind === 'staff' ? labels.staffHint : room.kind === 'dm' ? labels.dmHint : labels.customerHint}</small></span></div>}{(showDirectory && bootstrap.can_manage || canManageRoom) && <div className="room-chat__thread-actions">{showDirectory && createStaff}{showDirectory && createRoom}{canManageRoom && <button type="button" aria-label={labels.manage} title={labels.manage} onClick={() => setPanel(panel === 'manage' ? null : 'manage')}><Settings2 size={19} aria-hidden="true" /></button>}</div>}</header>
-        {room.kind === 'dm' && <p className="room-chat__direct-banner"><LockKeyhole size={14} aria-hidden="true" /><span><strong>{roomLabel(room, labels)}</strong>{room.peer?.alias && peerName(room) ? ` (${peerName(room)})` : ''} · {room.read_only ? labels.dmReadOnly : labels.dmHint}</span></p>}
-        <div ref={viewRef} className="room-chat__messages" role="log" aria-label={labels.editor} aria-live="polite" aria-relevant="additions text">
-          {current?.has_more && <button className="room-chat__earlier" type="button" disabled={older} onClick={loadEarlier}>{older ? labels.loading : labels.earlier}</button>}
-          {!current ? <div className="room-chat__notice"><LatticeLoader label={labels.loading} compact /></div> : !current.messages.length ? <p className="room-chat__empty"><MessageSquare size={28} aria-hidden="true" />{labels.empty}</p> : current.messages.map(message => <RoomMessage key={message.id} roomId={room.id} userId={userId} message={message} labels={labels} locale={locale} archived={readOnly(room)} onUpdated={next => setThreads(previous => ({ ...previous, [room.id]: { ...(previous[room.id] || emptyThread()), messages: mergeRoomMessages(previous[room.id]?.messages || [], [next]) } }))} />)}
+    {error && <div className="room-chat__error" role="alert">{denied ? labels.denied : labels.error} <button type="button" onClick={requestRefresh}>{labels.retry}</button></div>}
+    {bootstrap && <div className={`room-chat__workspace${threadOpen && room ? ' room-chat__workspace--thread' : ''}`} style={{ '--room-sidebar': `${sidebarWidth}px` }}>
+      <aside ref={sidebar} className="room-chat__sidebar">
+        <div className="room-chat__sidebar-heading"><h2>{labels.rooms}</h2>
+          <div className="room-chat__controls">
+            {bootstrap.can_manage && <button type="button" aria-label={labels.newRoom} title={labels.newRoom} onClick={() => togglePanel('create')}><Plus size={18} aria-hidden="true" /></button>}
+            {showDirectory && bootstrap.can_manage && <button type="button" aria-label={labels.newStaffRoom} title={labels.newStaffRoom} onClick={() => togglePanel('staff')}><SquarePlus size={18} aria-hidden="true" /></button>}
+            {showDirectory && <button type="button" aria-label={labels.directory} title={labels.directory} aria-haspopup="dialog" aria-expanded={panel === 'directory'} onClick={() => togglePanel('directory')}><Users size={18} aria-hidden="true" /></button>}
+          </div>
         </div>
-        {current && <RoomComposer key={room.id} roomId={room.id} draft={draft} onDraft={next => updateDraft(room.id, next)} onSend={send} sending={Boolean(sending)} labels={labels} archived={readOnly(room)} />}
-      </section> : <div className="room-chat__empty"><MessageSquare size={32} aria-hidden="true" /><p>{bootstrap.rooms.length ? labels.choose : labels.noRooms}</p></div>}</div>
-      {panel === 'create' && bootstrap.can_manage && <CreateRoom labels={labels} onClose={() => setPanel(null)} onCreated={created => { if (created.id) setSelectedId(created.id); setPanel(null); setRevision(value => value + 1) }} />}
-      {panel === 'staff' && bootstrap.can_manage && <CreateStaffRoom labels={labels} onClose={() => setPanel(null)} onCreated={created => { if (created.id) setSelectedId(created.id); setPanel(null); setRevision(value => value + 1) }} />}
-      {panel === 'manage' && canManageRoom && <ManageRoom key={room.id} room={room} userId={userId} labels={labels} locale={locale} onClose={() => setPanel(null)} onChanged={() => setRevision(value => value + 1)} />}
+        <nav aria-label={labels.rooms}>{sharedRooms.map(item => <button type="button" key={item.id} aria-pressed={item.id === selectedId} onClick={() => selectConversation(item.id)}>
+          {roomMark(item, 17)}<span><strong>{roomLabel(item, labels)}</strong><small>{roomDetail(item, labels)}</small></span>
+        </button>)}</nav>
+        {!sharedRooms.length && <p>{labels.noRooms}</p>}
+        {showDirectory && <section className="room-chat__direct" aria-label={labels.directMessages}><h2>{labels.directMessages}</h2>
+          {directRooms.length ? <ul>{directRooms.map(item => <li key={item.id}><button type="button" aria-pressed={item.id === selectedId} onClick={() => selectConversation(item.id)}>
+            <span className="room-chat__presence" data-status={statusOf(item.peer?.id)} aria-hidden="true" />
+            <span><strong>{roomLabel(item, labels)}</strong><small>{labels[statusOf(item.peer?.id)]}</small></span>
+          </button></li>)}</ul> : <p>{labels.noDirect}</p>}
+        </section>}
+        <AccountSummary account={bootstrap.account} user={user} profile={profile} locale={locale} labels={labels} alias={bootstrap.alias}
+          onAlias={next => { setBootstrap(previous => previous && { ...previous, alias: next }); setPresenceTick(value => value + 1) }} />
+      </aside>
+      <SidebarResize width={sidebarWidth} onWidth={resizeSidebar} label={labels.resize} />
+      <div className="room-chat__main">
+        {room ? <section className="room-chat__thread" aria-label={roomLabel(room, labels)}>
+          <header className="room-chat__thread-heading">
+            <button className="room-chat__back" type="button" aria-label={labels.backToConversations} title={labels.backToConversations} onClick={showConversations}><ArrowLeft size={20} aria-hidden="true" /></button>
+            {roomMark(room, 20)}
+            <div className="room-chat__thread-title">
+              <h2 ref={heading} tabIndex={-1}>{roomLabel(room, labels)}</h2>
+              <small>{room.kind === 'dm' && room.peer?.alias && peerName(room) ? `${peerName(room)} · ` : ''}{room.kind === 'dm' && !readOnly(room) ? labels.dmHint : roomDetail(room, labels)}</small>
+            </div>
+            {canManageRoom && <div className="room-chat__controls"><button type="button" aria-label={labels.manage} title={labels.manage} onClick={() => togglePanel('manage')}><Settings2 size={19} aria-hidden="true" /></button></div>}
+          </header>
+          {jumpError && <div className="room-chat__jump-error" role="status">{labels.originalUnavailable}<button type="button" aria-label={labels.close} onClick={() => setJumpError(false)}><X size={16} aria-hidden="true" /></button></div>}
+          <div ref={viewRef} className="room-chat__messages" role="log" aria-label={labels.timeline} aria-live="polite" aria-relevant="additions text" tabIndex={0} onScroll={rememberScroll}>
+            {current?.has_more && <button className="room-chat__earlier" type="button" disabled={older} onClick={() => void loadEarlier()}>{older ? labels.loading : labels.earlier}</button>}
+            {!current ? <div className="room-chat__notice"><LatticeLoader label={labels.loading} compact /></div> : !current.messages.length ? <p className="room-chat__empty"><MessageSquare size={28} aria-hidden="true" />{labels.empty}</p> : current.messages.map(message => <RoomMessage
+              key={message.id} roomId={roomId} userId={userId} message={message} labels={labels} locale={locale} archived={readOnly(room)}
+              onUpdated={next => mergeMessage(roomId, next)} onReply={roomActions && !draft.pending && !sending.has(roomId) ? setReply : undefined}
+              onJump={id => void loadEarlier(id)} onRefresh={requestRefresh} allowReactions={roomActions} />)}
+          </div>
+          {current && (readOnly(room) ? <p className="room-chat__read-only">{room.archived ? labels.archived : labels.dmReadOnly}</p> : <RoomComposer
+            key={`${roomId}:${locale}`} roomId={roomId} draft={draft} onDraft={next => updateDraft(roomId, next)} onSend={send} sending={sending.has(roomId)} labels={labels}
+            quote={quoteForDraft} onClearQuote={() => updateDraft(roomId, { ...draftsRef.current[roomId], replyToId: null, replyUnavailable: false })} />)}
+        </section> : <div className="room-chat__empty"><MessageSquare size={32} aria-hidden="true" /><p>{bootstrap.rooms.length ? labels.choose : labels.noRooms}</p></div>}
+      </div>
+      {panel === 'directory' && showDirectory && <RoomDirectory people={people} currentDirect={room?.peer?.id} userId={userId} labels={labels}
+        availability={availability} onStatus={chooseStatus} onDirect={openDirect} opening={opening} error={directError} onClose={() => setPanel(null)} />}
+      {panel === 'create' && bootstrap.can_manage && <CreateRoom labels={labels} onClose={() => setPanel(null)} onCreated={addConversation} />}
+      {panel === 'staff' && bootstrap.can_manage && <CreateStaffRoom labels={labels} onClose={() => setPanel(null)} onCreated={addConversation} />}
+      {panel === 'manage' && canManageRoom && <ManageRoom key={roomId} room={room} userId={userId} labels={labels} locale={locale} onClose={() => setPanel(null)} onChanged={requestRefresh} />}
     </div>}
   </>
 }
 
 export default function ChatRooms() {
   const { user, profile, loading } = useAuth(), { i18n } = useTranslation()
+  const { theme, isDark } = useNewsroomTheme()
   const locale = i18n.resolvedLanguage || i18n.language || 'vi', labels = roomChatCopy(locale)
   useDocumentTitle(labels.title)
-  return <div className="icue-app room-chat-page"><ChatHeader locale={locale} /><main className="room-chat" lang={locale}><div className="room-chat__shell">
-    <div className="room-chat__title"><h1>{labels.title}</h1><p>{labels.intro}</p></div>
+  return <div className={`icue-app room-chat-page${isDark ? ' icue-app--news-theme-dark' : ''}`} data-theme={theme}>
+    <ChatHeader locale={locale} appearance={theme} /><main className="room-chat" lang={locale}><div className="room-chat__shell">
+    <div className="room-chat__title"><h1>{labels.title}</h1><NewsroomThemeToggle /></div>
     {loading ? <div className="room-chat__notice"><LatticeLoader label={labels.checking} /></div> : !user ? <section className="room-chat__login"><LockKeyhole size={28} aria-hidden="true" /><h2>{labels.signIn}</h2><p>{labels.signInHint}</p><Link className="room-chat__primary" to={`/portal?next=chatrooms&lang=${locale}`}>{labels.signIn}</Link></section> : <RoomWorkspace key={user.id} userId={user.id} user={user} profile={profile} locale={locale} labels={labels} />}
     <p className="room-chat__privacy">{labels.privacy}</p>
   </div></main></div>

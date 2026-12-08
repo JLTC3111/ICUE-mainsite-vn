@@ -12,11 +12,13 @@ const rooms = [{ id: 'room-one', name: 'Customer A project', kind: 'customers', 
 const document = text => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })
 const message = (id, text, userId = firstUser.id, clientId = `client-${id}`) => ({ id: String(id), client_id: clientId, user_id: userId, display_name: userId, document: document(text), created_at: '2026-11-09T01:00:00Z', files: [] })
 function Composer(props) { return React.createElement('composer', props) }
+function Message({ message }) { return React.createElement('p', null, message.document.content[0].content[0].text) }
 
 async function fixture(t, options = {}) {
   silenceRenderer(t)
   const f = platform(), listeners = new Set(), calls = [], timers = new Map(), storage = options.storage || new Map()
   f.window.confirm = options.confirm || (() => true)
+  f.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   const localStorage = { getItem: key => storage.has(key) ? storage.get(key) : null, setItem: (key, value) => storage.set(String(key), String(value)) }
   let auth = { user: firstUser, profile: { full_name: 'Ada Author' }, loading: false }, timer = 0, clientId = 0
   let read = options.read || (async () => ({ messages: [], has_more: false }))
@@ -28,12 +30,14 @@ async function fixture(t, options = {}) {
       'react-i18next': { useTranslation: () => ({ i18n: { resolvedLanguage: 'en' } }) },
       'lucide-react': icons,
       '../context/AuthContext': { useAuth: () => React.useSyncExternalStore(listener => { listeners.add(listener); return () => listeners.delete(listener) }, () => auth, () => auth) },
+      '../context/NewsroomThemeContext': { useNewsroomTheme: () => ({ theme: 'light', isDark: false }) },
       '../hooks/useDocumentTitle': { useDocumentTitle() {} },
       '../components/ChatHeader': { default: Null },
+      '../components/NewsroomThemeToggle': { default: Null },
       '../../../shared/ui/LatticeLoader.jsx': { default: Null },
       '../components/RoomComposer': { default: Composer },
-      '../components/RoomMessage': { default: props => React.createElement('p', null, props.message.document.content[0].content[0].text) },
-      '../lib/roomChat': { recordRoomNetwork: async () => {}, roomChatRpc: async (name, args, request = {}) => {
+      '../components/RoomMessage': { default: Message },
+      '../lib/roomChat': { recordRoomNetwork: async () => {}, subscribeRoomActivity() {}, roomChatRpc: async (name, args, request = {}) => {
         calls.push({ name, args, signal: request.signal, userId: auth.user?.id })
         if (name === 'bootstrap') return options.bootstrap ? options.bootstrap(auth.user) : { account: { ...auth.user, role: 'customer', display_name: auth.user.id }, rooms, can_manage: false }
         if (name === 'messages') return read(args, request)
@@ -52,6 +56,7 @@ async function fixture(t, options = {}) {
     composer: () => renderer.root.findByType(Composer),
     draft: text => act(async () => { const component = renderer.root.findByType(Composer); component.props.onDraft({ ...component.props.draft, document: document(text) }) }),
     send: () => act(async () => renderer.root.findByType(Composer).props.onSend()),
+    openDirectory: () => act(async () => renderer.root.findAllByType('button').find(node => node.props['aria-haspopup'] === 'dialog').props.onClick()),
     async room(id) { await act(async () => renderer.root.findAllByType('button').find(button => button.props.children?.[1]?.props?.children?.[0]?.props?.children === rooms.find(room => room.id === id).name).props.onClick()) },
     async user(next) { await act(async () => { auth = { ...auth, user: next }; listeners.forEach(listener => listener()) }) },
     async poll() { await act(async () => f.window.dispatchEvent(new Event('online'))) },
@@ -104,7 +109,7 @@ test('the account block collapses and the sidebar handle changes its width', asy
   assert.equal(storage.get('icue.room.sidebar'), '520')
 })
 
-test('chat members see names and statuses instead of the room list', async t => {
+test('the conversation sidebar keeps the members directory behind its button', async t => {
   const members = [
     { id: 'account-a', display_name: 'Ada Author', role: 'author', status: 'available' },
     { id: 'account-c', display_name: 'Busy Colleague', full_name: 'Busy Person', email: 'busy@example.invalid', role: 'member', status: 'busy' },
@@ -115,28 +120,25 @@ test('chat members see names and statuses instead of the room list', async t => 
     bootstrap: () => ({ account: { id: firstUser.id, role: 'author', display_name: 'Ada Author' }, rooms, can_manage: false }),
     presence: async () => ({ members }),
   })
-  const findNode = (node, type) => {
-    if (!node || typeof node !== 'object') return null
-    if (node.type === type) return node
-    for (const child of node.children || []) { const found = findNode(child, type); if (found) return found }
-    return null
-  }
-  const sidebar = JSON.stringify(findNode(f.renderer.toJSON(), 'aside'))
-  const memberList = JSON.stringify(findNode(findNode(f.renderer.toJSON(), 'aside'), 'ul'))
+  const sidebar = f.renderer.root.findByType('aside')
+  assert.equal(f.renderer.root.findAllByType('dialog').length, 0)
+  assert.ok(sidebar.findByType('nav').findAllByType('strong').some(node => node.children.includes('Customer A project')))
+  assert.ok(sidebar.findAllByType('h2').some(node => node.children.includes('Direct messages')))
+  await f.openDirectory()
+  const membersPanel = f.renderer.root.findByType('dialog')
+  const memberList = JSON.stringify(membersPanel.findByType('ul').findAll(node => node.type === 'strong' || node.type === 'small').map(node => node.children[0]))
   assert.ok(memberList.includes('Ada Author'))
   assert.ok(memberList.includes('a@example.invalid'))
   assert.ok(memberList.includes('Busy Person'))
   assert.ok(memberList.includes('busy@example.invalid'))
   assert.equal(memberList.includes('Busy Colleague'), false)
-  assert.ok(sidebar.includes('Away Person'))
-  assert.ok(sidebar.includes('away@example.invalid'))
+  assert.ok(memberList.includes('Away Person'))
+  assert.ok(memberList.includes('away@example.invalid'))
   assert.ok(memberList.includes('placeholder@example.invalid'))
   assert.equal(memberList.includes('"Author"'), false)
-  assert.ok(sidebar.includes('Available'))
-  assert.ok(sidebar.includes('Busy'))
-  assert.ok(sidebar.includes('Offline'))
-  assert.equal(sidebar.includes('Your rooms'), false)
-  assert.equal(sidebar.includes('Customer A project'), false)
+  assert.ok(memberList.includes('Available'))
+  assert.ok(memberList.includes('Busy'))
+  assert.ok(memberList.includes('Offline'))
   assert.ok(f.output().includes('Customer A project'))
   assert.ok(f.calls.some(call => call.name === 'presence' && call.args.p_status === 'available'))
   await act(async () => f.renderer.root.findAllByType('button').find(button => button.props.children === 'Busy').props.onClick())
@@ -169,6 +171,7 @@ test('a directory member opens a private direct message named after them', async
     presence: async () => ({ members: colleagues }),
     direct: async args => { opened = true; return { room: directRoom({ peer: { ...colleague, id: args.p_user_id } }) } },
   })
+  await f.openDirectory()
   const buttons = () => f.renderer.root.findAllByType('button')
   assert.equal(buttons().some(node => node.props['aria-label']?.startsWith(`${labels.messagePerson}: Ada Author`)), false, 'Your own row is not a DM target')
   assert.ok(buttons().some(node => node.props['aria-label'] === labels.manage), 'Managers keep the Manage button in shared rooms')
@@ -189,6 +192,7 @@ test('a direct message for another person is rejected and nothing opens', async 
     presence: async () => ({ members: colleagues }),
     direct: async () => ({ room: directRoom({ peer: { ...colleague, id: 'someone-else' } }) }),
   })
+  await f.openDirectory()
   await act(async () => f.renderer.root.findAllByType('button').find(node => node.props['aria-label'] === `${labels.messagePerson}: Busy Person, ${labels.busy}`).props.onClick())
   assert.ok(f.output().includes(labels.dmError))
   assert.equal(threadLabel(f), 'Customer A project')
@@ -208,9 +212,7 @@ test('a recent DM does not open by default, and a read-only DM keeps history but
   assert.equal(threadLabel(f), 'Busy Person')
   assert.ok(f.output().includes('Earlier DM'))
   assert.ok(f.output().includes(labels.dmReadOnly))
-  assert.equal(f.composer().props.archived, true)
-  await f.draft('Should not send')
-  await f.send()
+  assert.equal(f.renderer.root.findAllByType(Composer).length, 0)
   assert.equal(f.calls.filter(call => call.name === 'send').length, 0)
 })
 
@@ -243,6 +245,7 @@ test('an internal account saves a chat alias after confirming, then waits 30 day
   const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(new Date(nextChange))
   assert.ok(f.output().includes(labels.aliasNext.replace('{date}', date)))
   assert.equal(form().findAllByType('button').length, 0, 'No save button while the alias is locked')
+  await f.openDirectory()
   const memberList = f.renderer.root.find(node => node.type === 'ul' && node.props.className === 'room-chat__members')
   assert.equal(memberList.findAll(node => node.type === 'strong')[0].children[0], 'Night Owl', 'Your own directory row shows the new alias')
 })
@@ -272,12 +275,13 @@ test('colleague aliases appear with the real name in the directory and direct me
     bootstrap: () => internal('member', [directRoom({ peer: { ...colleague, alias: 'Night Owl' } }), ...rooms]),
     presence: async () => ({ members: [{ ...colleague, alias: 'Night Owl', role: 'member', status: 'busy' }] }),
   })
+  await f.openDirectory()
   const memberList = JSON.stringify(f.renderer.root.find(node => node.type === 'ul' && node.props.className === 'room-chat__members').findAll(node => node.type === 'li').map(node => node.findAll(child => child.type === 'strong' || child.type === 'small').map(child => child.children[0])))
   assert.ok(memberList.includes('"Night Owl","Busy Person"'))
   assert.ok(f.renderer.root.findAllByType('button').some(node => node.props['aria-label'] === `${labels.messagePerson}: Night Owl, ${labels.busy}`))
   await act(async () => f.renderer.root.find(node => node.props.className === 'room-chat__direct').findAllByType('button')[0].props.onClick())
   assert.equal(threadLabel(f), 'Night Owl')
-  assert.ok(f.output().includes('(Busy Person)'))
+  assert.ok(f.output().includes('Busy Person · '))
 })
 
 test('the chatrooms header keeps site navigation and account controls without newsroom tools', async t => {
@@ -333,24 +337,52 @@ test('the chatrooms header keeps site navigation and account controls without ne
   assert.equal(signOuts, 1)
 })
 
-test('an unconfirmed send retries the same immutable payload and only the sender can acknowledge it', async t => {
+test('an unconfirmed reply retries the same reference and only the sender can acknowledge it', async t => {
   const firstSend = deferred()
-  const f = await fixture(t, { send: () => firstSend.promise })
+  const original = message(1, 'Original message')
+  const f = await fixture(t, { send: () => firstSend.promise, read: async () => ({ messages: [original], has_more: false }) })
+  await act(async () => f.renderer.root.findByType(Message).props.onReply(original.id))
+  await f.room('room-two')
+  assert.equal(f.composer().props.draft.replyToId, null)
+  await f.room('room-one')
+  assert.equal(f.composer().props.draft.replyToId, original.id)
+  assert.equal(f.composer().props.quote.text, 'Original message')
   await f.draft('Private message')
   let pending
   await act(async () => { pending = f.composer().props.onSend() })
   const sent = f.calls.find(call => call.name === 'send').args
+  assert.equal(sent.p_reply_to_id, original.id)
   await act(async () => { firstSend.reject(new Error('Lost acknowledgement')); await pending })
   assert.equal(f.composer().props.draft.pending.id, sent.p_client_id)
   f.setRead(async () => ({ messages: [message(9, 'Peer message with the same client UUID', secondUser.id, sent.p_client_id)], has_more: false }))
   await f.poll()
   assert.equal(f.composer().props.draft.pending.id, sent.p_client_id, 'A peer UUID collision must not discard the sender draft')
-  f.setSend(async args => ({ message: message(10, 'Private message', firstUser.id, args.p_client_id) }))
+  f.setSend(async args => {
+    const delivered = message(10, 'Private message', firstUser.id, args.p_client_id)
+    f.setRead(async () => ({ messages: [original, delivered], has_more: false }))
+    return { message: delivered }
+  })
   await f.send()
   const retried = f.calls.filter(call => call.name === 'send').at(-1).args
   assert.deepEqual(JSON.parse(JSON.stringify(retried)), JSON.parse(JSON.stringify(sent)))
   assert.equal(f.composer().props.draft.pending, null)
   assert.ok(f.output().includes('Private message'))
+})
+
+test('a rejected original leaves the draft editable with a dismissible unavailable quote', async t => {
+  const original = message(12, 'Earlier message')
+  const f = await fixture(t, {
+    send: async () => { throw Object.assign(new Error('Original gone'), { code: 'P0002' }) },
+    read: async () => ({ messages: [original], has_more: false }),
+  })
+  await act(async () => f.renderer.root.findByType(Message).props.onReply(original.id))
+  await f.draft('Keep my reply')
+  await f.send()
+  assert.equal(f.composer().props.draft.pending, null)
+  assert.equal(f.composer().props.quote, null)
+  await act(async () => f.composer().props.onClearQuote())
+  assert.equal(f.composer().props.draft.replyToId, null)
+  assert.equal(f.composer().props.draft.document.content[0].content[0].text, 'Keep my reply')
 })
 
 test('stale room responses cannot replace the selected room and account changes erase private state', async t => {

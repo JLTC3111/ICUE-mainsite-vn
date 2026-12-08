@@ -69,6 +69,8 @@ directory. Customers cannot start, receive or see direct messages.
 - Messages, edits, uploads and downloads go through the same checked RPCs and
   media pipeline as rooms. Messages are protected by server-side access
   checks, not end-to-end encryption.
+- DMs use the conversation sidebar and the compact composer. Per-conversation
+  unread indicators, typing indicators and read receipts are still missing.
 
 Raw room tables are in the unexposed `icue_rooms` schema with RLS and revoked
 browser access. Public RPC wrappers use invoker rights; checked private
@@ -85,19 +87,34 @@ Site and News links, the language switcher and sign-in/sign-out. Newsroom-only
 tools (article search, article notifications, author tools) are left out.
 Signing in from it returns to the chatrooms; signing out keeps the visitor on
 the current page's sign-in screen, and the portal still runs its own sign-out
-cleanup. The portal's sign-in screen keeps its existing split layout. The
-responsive workspace includes six-language copy, room switching, earlier
-messages, per-room in-memory drafts, failure/retry states and private file
-downloads. It refreshes every 2.5 seconds while visible, pauses when hidden,
-and refreshes after reconnect/page restoration. History uses 50-message pages.
+cleanup. The portal's sign-in screen keeps its existing split layout.
 
-The Tiptap composer has a formatting row under the text box: bold, italic,
+The desktop sidebar lists Rooms and Direct messages and saves its width on the
+device. Members opens the full directory and presence controls. Mobile opens
+the selected thread at full width with a back button. The message history
+scrolls independently of the header and composer, and remembers the reading
+position when switching conversations or loading earlier messages. Drafts are
+held in memory for each conversation. Chatrooms share the newsroom light/dark
+preference. New controls have English and Vietnamese copy.
+
+The compact Tiptap composer grows as you type. Its formatting row opens with
+the formatting button or Cmd+Shift+X (Ctrl+Shift+X elsewhere). The device
+remembers an explicit open or closed choice. The row includes bold, italic,
 underline, strikethrough, text size, text colour, clear formatting, bulleted
-and numbered lists, increase/decrease indent, undo, redo and an expand toggle
-for a taller editor. The text box can also be resized by dragging its corner
-(66 px up to 70% of the window). Cmd+Shift+X (Ctrl+Shift+X elsewhere) or the toolbar's
-formatting button hides or shows the row; the choice is remembered on the
-device. Enter sends; Shift+Enter starts a new paragraph or list item.
+and numbered lists, increase/decrease indent, undo, redo and a taller editor
+toggle. Enter sends. Shift+Enter starts a new paragraph or list item.
+
+In Rooms, Reply adds a dismissible quote. The database stores the original
+message ID and checks that it belongs to the same room. The timeline derives
+the preview from readable history, shows an unavailable label for erased or
+missing originals, and loads 50-message pages when jumping back.
+
+Rooms have five preset reactions. A message can hold one of each emoji per
+account. The checked reaction RPC sets or removes the caller's reaction, so
+repeating a request is safe. An RLS-protected activity row notifies Realtime
+subscribers to refresh through the same checked message API. The signal holds
+a revision and room ID. Counts and quote previews come from the checked read.
+The existing 2.5-second visible refresh covers gaps and reconnects.
 
 Rich content is a bounded JSON document, validated again in PostgreSQL by
 `icue_rooms.validate_document` and rendered with React elements. Lists nest at
@@ -185,7 +202,10 @@ Provider documentation: <https://proxycheck.io/api/>. Trusted IP context:
    migrations through `20261112081500_room_direct_messages.sql` (direct
    messages), `20261112090000_room_rich_text.sql` (lists, text colour and
    size) and `20261112100000_room_chat_alias.sql` (chat aliases) apply in
-   order after it.
+   order after it. Phase 1 then requires
+   `20261204173354_room_chat_replies_reactions.sql`, which adds the reply
+   reference, reaction storage and checked activity signal. The generated
+   `schema.sql` includes it for fresh installations.
 2. Deploy the Supabase Edge `room-chat-files` function with its pinned Deno lock
    and gateway JWT verification disabled for Vault-authenticated Cron calls.
    The handler itself verifies account access through checked RPCs and verifies
@@ -218,3 +238,7 @@ deno test --allow-read --node-modules-dir=none \
 
 No production users, customer messages or production Storage objects were
 created by this implementation's isolated tests.
+
+The next phase is to finish 1:1 DMs. The private voice-note pilot follows,
+with a 60-second and 1 MB cap and a cleanup policy for abandoned and deleted
+recordings.

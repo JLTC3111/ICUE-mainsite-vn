@@ -22,7 +22,7 @@ function HeaderLink({ to, end, href, onClick, children }) {
 }
 
 /** Header shared by the chatrooms and the customer support-chat portal. */
-function ChatHeader({ locale, onSignOut }) {
+function ChatHeader({ locale, onSignOut, appearance = 'light' }) {
   const { t } = useTranslation()
   const labels = roomChatCopy(locale)
   const { base, hashLink, peopleLink, structureLink } = useMainSite()
@@ -69,7 +69,7 @@ function ChatHeader({ locale, onSignOut }) {
           <NavLink to={`/chatrooms?lang=${locale}`} className="icue-header__tag" onClick={close} aria-label={labels.title}>
             {labels.navBadge}
           </NavLink>
-          <AppSwitcher currentApp="website" locale={locale} appearance="light" compact className="icue-header__apps" />
+          <AppSwitcher currentApp="website" locale={locale} appearance={appearance} compact className="icue-header__apps" />
         </div>
 
         <button

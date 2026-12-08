@@ -9,6 +9,20 @@ export async function roomChatRpc(name, args = {}, { signal } = {}) {
   }, { signal, timeoutMs: 12_000 })
 }
 
+export function subscribeRoomActivity(roomId, refresh) {
+  if (!supabase.channel) return undefined
+  const channel = supabase.channel(`room-activity:${roomId}:${crypto.randomUUID()}`)
+  for (const event of ['INSERT', 'UPDATE']) {
+    channel.on('postgres_changes', {
+      event, schema: 'public', table: 'room_chat_activity', filter: `room_id=eq.${roomId}`,
+    }, refresh)
+  }
+  channel.subscribe(status => {
+    if (status === 'SUBSCRIBED') refresh()
+  })
+  return () => { void supabase.removeChannel(channel) }
+}
+
 export function validateRoomFile(file) {
   const extension = file?.name?.split('.').at(-1)?.toLowerCase()
   const mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', mp4: 'video/mp4' }[extension]

@@ -11,6 +11,50 @@ const translations = {
   ko: { title: 'ICUE 채팅방', intro: '회원을 위한 공용 공간과 고객 상담을 위한 비공개 채팅방입니다.', members: '회원 공용 채팅방', private: '고객 비공개 채팅방', rooms: '내 채팅방', noRooms: 'ICUE 팀이 초대하면 비공개 채팅방이 여기에 표시됩니다.', choose: '채팅방을 선택해 대화를 시작하세요.', empty: '대화를 시작하세요.', newRoom: '채팅방 만들기', roomName: '채팅방 이름', customers: '고객', search: '이름 또는 이메일 검색', create: '비공개 채팅방 만들기', loading: '불러오는 중', error: '연결할 수 없습니다. 작성 중인 내용은 유지됩니다.', retry: '다시 시도', denied: '접근할 수 없습니다. 이메일을 인증하고 ICUE에 계정 권한을 확인해 주세요.', signIn: '로그인하고 채팅', signInHint: '이메일 인증이 완료된 등록 계정이 필요합니다.', account: '내 계정', myAccount: '내 계정', resize: '너비 조절', send: '보내기', sending: '보내는 중', failed: '전송이 확인되지 않았습니다. 같은 메시지를 안전하게 다시 보낼 수 있습니다.', editor: '메시지', keyboard: 'Enter로 전송 · Shift + Enter로 줄바꿈', bold: '굵게', italic: '기울임', underline: '밑줄', strike: '취소선', stickers: '움직이는 스티커', wave: '인사', celebrate: '축하', heart: '하트', attach: '사진 또는 동영상 추가', files: 'PNG, JPG, JPEG, WebP 최대 4 MB · MP4 최대 4 MB / 30초', badFile: '파일을 검증할 수 없습니다. 크기 제한 내의 완전한 지원 파일을 선택하세요.', uploading: '파일 검증 중', remove: '삭제', download: '다운로드', earlier: '이전 메시지', archived: '보관된 채팅방입니다.', archive: '채팅방 보관', reopen: '채팅방 다시 열기', manage: '채팅방 관리', participants: '참여자', add: '선택한 고객 추가', close: '닫기', network: '네트워크 활동', privacy: '채팅 보안을 위해 공개 IP를 7일간 저장합니다. 권한이 있는 채팅방 관리자만 볼 수 있습니다. 공개 IP를 무료 proxycheck.io 서비스로 확인할 수 있습니다.', networkEmpty: '이 채팅방의 최근 네트워크 기록이 없습니다.', unknown: '알 수 없음', detected: '감지됨', notDetected: '감지되지 않음', tooLong: '메시지는 최대 4,000자입니다.', pending: '메시지 확인을 기다리고 있습니다.', cancelUpload: '업로드 취소', back: 'ICUE로 돌아가기', saved: '채팅방이 업데이트되었습니다', maxFiles: '메시지당 최대 5개 파일입니다.', support: '고객 지원', removeMember: '참여자 삭제', count: '자', checking: '접근 권한 확인 중', disconnected: '다시 연결 중', current: '나', customerHint: '초대된 참여자만 비공개 채팅방에 접근할 수 있습니다.', confirmArchive: '채팅방을 보관할까요? 참여자는 기록을 계속 읽을 수 있습니다.', networkHint: 'VPN 및 프록시 결과는 추정치입니다. 웹사이트는 방문자의 방화벽 사용 여부를 확인할 수 없습니다.', removeHint: '참여자를 삭제하면 채팅방과 파일 접근 권한이 취소됩니다.', roomLimit: '고객을 한 명 이상 선택하고 채팅방 이름을 입력하세요.', fullName: '이름', email: '이메일', role: '역할', signedIn: '로그인 시각', directory: '멤버', available: '온라인', busy: '다른 용무 중', offline: '오프라인', setStatus: '내 상태', staffRoom: '내부', newStaffRoom: '내부 채팅방 만들기', staffHint: '내부 계정은 모두 참여할 수 있습니다. 고객에게는 보이지 않습니다.', edit: '편집', saveEdit: '저장', cancel: '취소', edited: '편집됨', deleted: '메시지가 삭제되었습니다', deleteMessage: '메시지 삭제', deleteFile: '파일 삭제', confirmDelete: '이 메시지를 영구히 삭제할까요? 모두에게 “메시지가 삭제되었습니다”라고 표시됩니다.', confirmDeleteFile: '이 파일을 영구히 삭제할까요?', expired: '변경할 수 있는 시간이 지났습니다.', directMessages: '다이렉트 메시지', messagePerson: '메시지 보내기', direct: '다이렉트 메시지', dmHint: '이 대화는 두 사람만 읽을 수 있습니다.', dmReadOnly: '한 계정이 더 이상 활성 내부 계정이 아니어서 이 대화는 읽기 전용입니다.', noDirect: '멤버에서 동료를 선택해 비공개 대화를 시작하세요.', dmError: '대화를 열 수 없습니다. 다시 시도하세요.', navBadge: '채팅', navRooms: '채팅방', supportChats: '지원 채팅', formatting: '서식', formatHint: '메시지 · {key} + Shift + X로 서식 지정', textSize: '글자 크기', size_small: '작게', size_normal: '보통', size_large: '크게', size_huge: '아주 크게', textColor: '글자 색', colorDefault: '기본 색', color_red: '빨강', color_orange: '주황', color_amber: '호박색', color_green: '초록', color_blue: '파랑', color_purple: '보라', color_pink: '분홍', color_gray: '회색', clearFormat: '서식 지우기', bulletList: '글머리 기호 목록', orderedList: '번호 매기기 목록', indent: '들여쓰기 늘리기', outdent: '들여쓰기 줄이기', undo: '실행 취소', redo: '다시 실행', expand: '편집기 확장', collapse: '편집기 축소', tooComplex: '서식이 너무 복잡해 보낼 수 없습니다. 목록이나 서식을 단순하게 해 주세요.', alias: '채팅 별명', aliasPlaceholder: '별명 입력', aliasHint: '동료에게 실명과 함께 표시됩니다. 30일에 한 번 변경할 수 있습니다.', aliasNext: '{date}에 별명을 다시 변경할 수 있습니다.', aliasConfirm: '이 별명을 저장할까요? 30일 동안 다시 변경할 수 없습니다.', aliasSave: '별명 저장', aliasClear: '별명 삭제', aliasWait: '별명은 30일에 한 번만 변경할 수 있습니다.', aliasTaken: '이미 사용 중이거나 동료의 이름과 같은 별명입니다.', aliasInvalid: '줄바꿈이나 연속된 공백 없이 2~40자로 입력하세요.' },
 }
 
+const conversationCopy = {
+  en: {
+    backToConversations: 'Back to conversations',
+    timeline: 'Message history',
+    composerActions: 'Message controls',
+    reply: 'Reply',
+    replyingTo: 'Replying to message',
+    dismissQuote: 'Remove quote',
+    jumpToOriginal: 'Jump to original message',
+    originalUnavailable: 'Original message unavailable',
+    quotedAttachment: 'Attachment',
+    quotedSticker: 'Sticker',
+    reactions: 'Reactions',
+    addReaction: 'Add reaction',
+    reactionError: 'Could not confirm the reaction. Try again.',
+    reaction_thumbs_up: 'Thumbs up',
+    reaction_heart: 'Heart',
+    reaction_laugh: 'Laugh',
+    reaction_celebrate: 'Celebrate',
+    reaction_eyes: 'Eyes',
+  },
+  vi: {
+    backToConversations: 'Về danh sách trò chuyện',
+    timeline: 'Lịch sử tin nhắn',
+    composerActions: 'Công cụ soạn tin',
+    reply: 'Trả lời',
+    replyingTo: 'Đang trả lời tin nhắn',
+    dismissQuote: 'Bỏ trích dẫn',
+    jumpToOriginal: 'Đến tin nhắn gốc',
+    originalUnavailable: 'Tin nhắn gốc không còn truy cập được',
+    quotedAttachment: 'Tệp đính kèm',
+    quotedSticker: 'Nhãn dán',
+    reactions: 'Cảm xúc',
+    addReaction: 'Thêm cảm xúc',
+    reactionError: 'Không thể xác nhận cảm xúc. Hãy thử lại.',
+    reaction_thumbs_up: 'Thích',
+    reaction_heart: 'Yêu thích',
+    reaction_laugh: 'Cười',
+    reaction_celebrate: 'Chúc mừng',
+    reaction_eyes: 'Đang xem',
+  },
+}
+
 export function roomChatCopy(locale) {
-  return { ...en, ...translations[String(locale).split('-')[0]] }
+  const language = String(locale).split('-')[0]
+  return { ...en, ...translations[language], ...conversationCopy.en, ...conversationCopy[language] }
 }
