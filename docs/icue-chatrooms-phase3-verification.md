@@ -44,3 +44,28 @@ With 10,000 historical rows and 100 managed candidates, PostgreSQL used the part
 The ordered [media lifecycle migration](../news-app/supabase/migrations/20261208133212_room_chat_media_lifecycle.sql) follows the Phase 2 DM migration. The client and native file function use the migration's new RPCs. See the [ICUE GGES profile](icue-gges-profile.md) for the exact contract and disabled retention settings. Deployment, production load and egress billing, physical mobile Safari, and native browser/worker memory peaks were outside local verification. The browser heap figures are sampled JavaScript heap only. No automatic Phase 3 retention schedule is configured.
 
 Changes are limited to the Chatrooms workspace, composer, message and media UI, scoped draft and uploader code, native and Edge file handlers, the additive migration and generated schema, test fixtures and the Chatrooms engineering documentation.
+
+## December 9, 2026 local rerun
+
+The ICUE main-site checkout already contained the media migration and lifecycle backend. The follow-up changed the composer and browser draft handling described in the [ICUE GGES profile](icue-gges-profile.md#uploads-privacy-and-recovery).
+
+- `npm test` passed 587 JavaScript tests, including three new regressions, and completed newsroom lint and generated-schema verification. The fresh schema and the ordered upgrade each passed all 16 SQL suites, including the legacy DM and attachment fixture. Support alert migration reapplication also passed in each schema.
+- Chrome 158 and WebKit 26.5 passed every desktop and mobile-emulation combination in English and Vietnamese, in both light and dark themes, with reduced motion. The runs covered valid and malformed files, concurrent transfers, stable thumbnails, the lightbox, exact-byte downloads, and an administrator outside a private conversation.
+- Both browsers verified sending text in the same room with an upload still in flight, reusing the exact request and client ID after reload, recovering the draft after a server file rejection, and clearing raw IndexedDB records after signing out from the Support portal. The transfer rerun covered cancellation, resuming at the confirmed offset, lost responses after chunk, finalization and message operations, and access revocation with the other participant retaining access.
+- The disposable Storage run confirmed receipt of removal for the original and thumbnail and verified that an active removal claim blocked restoration. The fixture reclaimed 3,410,814 bytes. The Phase 1 and Phase 2 Chrome regressions passed, including the Support inbox and private realtime behavior.
+
+The first browser attempts encountered local harness setup failures. Reading JSON from `supabase status` and selecting the installed Chrome executable allowed the affected suites to finish. The durable transfer and malformed-file tests introduced failures deliberately to verify recovery.
+
+| Repeat measurement | Chrome | WebKit |
+| --- | ---: | ---: |
+| 12,540,673 B JPEG after optimization | 498,856 B WebP (96.0% smaller) | 465,333 B JPEG (96.3% smaller) |
+| Encode time and mean RGB error at delivered resolution | 1.44 s and 2.80 / 255 | 1.75 s and 2.58 / 255 |
+| Same-room text delivery with an upload paused | 83–94 ms | 74–76 ms |
+| Referenced Storage bytes for the photo, screenshot and their thumbnails | 753,716 B | 720,789 B |
+| Estimated first-view egress for the two thumbnails | 69,140 B | 69,736 B |
+
+At 50 ms intervals, Chrome's page JavaScript heap measured 38.2 MB before selection, a sampled high of 42.9 MB across 36 samples, and 37.8 MB after the files settled. Browser-native buffers and worker memory need separate instrumentation. WebKit does not expose the page heap metric used here.
+
+The one-part PNG completed in 205 ms with five application RPCs. The four-part transparent PNG completed in 1.07 s with eight. Both uploads succeeded in the measurement run. The local sample is too small to estimate production failure rates. With 10,000 historical records and 100 managed candidates, the partial verification index returned a batch of 25 in 0.025 ms. The indexed inventory query completed in 0.019 ms.
+
+Physical mobile Safari, production traffic and billed egress remain unverified. The existing Phase 3 migration and native file handler are rollout prerequisites. The proposed permanent-removal windows remain disabled.

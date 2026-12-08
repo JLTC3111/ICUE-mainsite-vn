@@ -3,6 +3,9 @@ const STORE = 'attachments'
 let database
 let writes = Promise.resolve()
 let bufferFallback = false
+let activeAccount = null
+const isActiveAccount = accountId => Boolean(accountId && accountId === activeAccount)
+
 function open() {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null)
   database ??= new Promise(resolve => {
@@ -57,25 +60,33 @@ function fromBufferRecord(entry) {
 
 export const readAttachmentDrafts = async (accountId, roomId) => {
   await writes
+  if (!isActiveAccount(accountId)) return []
   const records = await operation('readonly', store => store.getAll(keys(accountId, roomId)), [])
-  return records.map(fromBufferRecord)
+  return isActiveAccount(accountId) ? records.map(fromBufferRecord) : []
 }
 export const readAttachmentRooms = async accountId => {
   await writes
+  if (!isActiveAccount(accountId)) return new Set()
   const records = await operation('readonly', store => store.getAllKeys(keys(accountId)), [])
-  return new Set(records.map(key => key[1]))
+  return new Set(isActiveAccount(accountId) ? records.map(key => key[1]) : [])
 }
-export const saveAttachmentDraft = (accountId, roomId, entry) => write(async () => {
-  const put = value => operation('readwrite', store => store.put(value, [accountId, roomId, entry.id]), false)
-  if (!bufferFallback) {
-    if (await put(entry)) return true
-    if (!entry.source && !entry.prepared) return false
-  }
-  // WebKit can support IndexedDB in contexts where Blob/File cloning fails.
-  const saved = await put(await toBufferRecord(entry))
-  if (saved) bufferFallback = true
-  return Boolean(saved)
-})
+export function saveAttachmentDraft(accountId, roomId, entry) {
+  if (!isActiveAccount(accountId)) return Promise.resolve(false)
+  return write(async () => {
+    if (!isActiveAccount(accountId)) return false
+    const put = value => operation('readwrite', store => store.put(value, [accountId, roomId, entry.id]), false)
+    if (!bufferFallback) {
+      if (await put(entry)) return true
+      if (!entry.source && !entry.prepared) return false
+    }
+    // WebKit can support IndexedDB in contexts where Blob/File cloning fails.
+    const bytes = await toBufferRecord(entry)
+    if (!isActiveAccount(accountId)) return false
+    const saved = await put(bytes)
+    if (saved) bufferFallback = true
+    return Boolean(saved)
+  })
+}
 export const deleteAttachmentDraft = (accountId, roomId, id) => write(() =>
   operation('readwrite', store => store.delete([accountId, roomId, id]), false))
 export const clearAttachmentDrafts = (accountId, roomId) => write(() =>
@@ -85,9 +96,11 @@ export const clearAttachmentDrafts = (accountId, roomId) => write(() =>
 // request was acknowledged by the server but the tab never saw its response.
 const sendPrefix = accountId => `icue.room.attachment-send:${accountId}:`
 export function readAttachmentSend(accountId, roomId) {
+  if (!isActiveAccount(accountId)) return null
   try { return JSON.parse(sessionStorage.getItem(sendPrefix(accountId) + roomId)) } catch { return null }
 }
 export function saveAttachmentSend(accountId, roomId, draft) {
+  if (!isActiveAccount(accountId)) return
   try { sessionStorage.setItem(sendPrefix(accountId) + roomId, JSON.stringify(draft)) } catch { /* In-memory retries still work. */ }
 }
 export function clearAttachmentSends(accountId, keepRooms = new Set()) {
@@ -101,4 +114,14 @@ export function clearAttachmentSends(accountId, keepRooms = new Set()) {
 }
 export function clearAttachmentSend(accountId, roomId) {
   try { sessionStorage.removeItem(sendPrefix(accountId) + roomId) } catch { /* Storage access is optional. */ }
+}
+
+export function setRoomAttachmentAccount(accountId) {
+  const previous = activeAccount
+  if (previous === accountId) return
+  activeAccount = accountId
+  if (previous) {
+    void clearAttachmentDrafts(previous)
+    clearAttachmentSends(previous)
+  }
 }

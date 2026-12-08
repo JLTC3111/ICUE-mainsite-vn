@@ -7,6 +7,7 @@ import { DEFAULT_AVATAR } from '../lib/defaults'
 import { useMainSite } from '../hooks/useMainSite'
 import LanguageSwitcher from './LanguageSwitcher'
 import { DrawerMenu } from '@icue/drawer-menu'
+import { canShowStaffChatrooms } from '../../../shared/main-site-nav/useStaffChatrooms.js'
 import ArticleSearch from './ArticleSearch'
 import DevIcon218 from './icons/DevIcon218'
 import { useNewsroomSearch } from '../context/NewsroomSearchContext'
@@ -239,6 +240,7 @@ function Header({ appearance = 'light' }) {
           hashLink={hashLink}
           peopleLink={peopleLink}
           orgHref={structureLink()}
+          staffChatrooms={canShowStaffChatrooms(user, profile?.id === user?.id ? profile?.role : null)}
           drawerClassName="nav-drawer--fade-close"
           headerAboveDrawer
         />

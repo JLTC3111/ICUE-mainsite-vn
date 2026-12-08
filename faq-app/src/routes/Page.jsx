@@ -11,7 +11,7 @@ import PageLanguageMenu from '../components/PageLanguageMenu'
 import FaqAccordion from '../components/FaqAccordion'
 import { useMainSite } from '../hooks/useMainSite'
 import usePageTheme from '../../../shared/ui/usePageTheme.js'
-import { customerChatroomUrl } from '../../../shared/site-routes/customerChatroom.js'
+import { contactPageUrl } from '../../../shared/site-routes/mainSitePaths.js'
 import '../styles/faq.css'
 
 /*
@@ -105,7 +105,7 @@ export default function Page() {
           <aside className="fq-stuck">
             <h2 className="fq-stuck__heading">{t('stillStuck.heading')}</h2>
             <p className="fq-stuck__body">{t('stillStuck.body')}</p>
-            <a className="fq-stuck__cta" href={customerChatroomUrl(lang)}>
+            <a className="fq-stuck__cta" href={contactPageUrl(lang)}>
               {t('stillStuck.cta')}
             </a>
           </aside>

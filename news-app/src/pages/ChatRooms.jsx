@@ -16,7 +16,7 @@ import LatticeLoader from '../../../shared/ui/LatticeLoader.jsx'
 import RoomMessage from '../components/RoomMessage'
 import RoomComposer from '../components/RoomComposer'
 import { roomChatCopy } from '../lib/roomChatCopy'
-import { clearAttachmentDrafts, clearAttachmentSend, clearAttachmentSends, readAttachmentSend, saveAttachmentSend } from '../lib/roomAttachmentDrafts'
+import { clearAttachmentSend, clearAttachmentSends, readAttachmentSend, saveAttachmentSend } from '../lib/roomAttachmentDrafts'
 import { recordRoomNetwork, roomChatRpc, subscribeDirectInbox, subscribeRoomActivity } from '../lib/roomChat'
 import { afterDmCursor, applyDmPage, newerDmState } from '../lib/directMessages'
 import { EMPTY_ROOM_DOCUMENT, mergeRoomMessages, normalizeRoomDocument, roomDocumentHasContent } from '../lib/roomDocument'
@@ -416,7 +416,7 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
     if (!writableRoom) return
     void attachments.hydrate(writableRoom)
     const restored = readAttachmentSend(userId, writableRoom)
-    if (!restored?.pending?.files?.length || draftsRef.current[writableRoom]) return
+    if (!Array.isArray(restored?.pending?.files) || draftsRef.current[writableRoom]) return
     if (threadsRef.current[writableRoom]?.messages.some(message => message.client_id === restored.pending.id && message.user_id === userId)) {
       clearAttachmentSend(userId, writableRoom)
     } else updateDraft(writableRoom, restored)
@@ -607,26 +607,29 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
     updateThread(id, { ...previous, revision: null, messages: mergeRoomMessages(previous.messages, [message]) })
   }
 
-  async function send() {
+  async function send({ withoutAttachments = false } = {}) {
     const id = selectedRef.current, saved = draftsRef.current[id] || newDraft()
     if (id !== roomId || readOnly(room) || sends.current.has(id)) return
-    if (!saved.pending && saved.replyToId != null && !quoteForDraft) return
-    const files = attachments.ready(id)
-    if (!saved.pending && (attachments.loading(id) || attachments.items(id).length !== files.length)) return
-    let document
-    try {
-      document = normalizeRoomDocument({ ...saved.document, content: [...saved.document.content, ...(saved.sticker ? [{ type: 'sticker', attrs: { name: saved.sticker } }] : [])] })
-    } catch { setError(true); return }
-    if (!saved.pending && !roomDocumentHasContent(document) && !files.length) return
-    const pending = saved.pending || { id: crypto.randomUUID(), document, files: files.map(file => file.id), replyToId: saved.replyToId }
+    let pending = saved.pending
+    if (!pending) {
+      if (saved.replyToId != null && !quoteForDraft) return
+      const files = withoutAttachments ? [] : attachments.ready(id)
+      if (!withoutAttachments && (attachments.loading(id) || attachments.items(id).length !== files.length)) return
+      let document
+      try {
+        document = normalizeRoomDocument({ ...saved.document, content: [...saved.document.content, ...(saved.sticker ? [{ type: 'sticker', attrs: { name: saved.sticker } }] : [])] })
+      } catch { setError(true); return }
+      if (!roomDocumentHasContent(document) && !files.length) return
+      pending = { id: crypto.randomUUID(), document, files: files.map(file => file.id), replyToId: saved.replyToId }
+    }
     const controller = new AbortController()
     let confirmed = false
     if (directMode) dmLive.announceTyping(false)
     sends.current.set(id, controller)
     setSending(previous => new Set(previous).add(id))
-    const sendingDraft = { ...saved, pending }
+    const sendingDraft = { ...saved, pending, attachmentUnavailable: false }
     updateDraft(id, sendingDraft)
-    if (pending.files.length) saveAttachmentSend(userId, id, sendingDraft)
+    if (pending.files.length || withoutAttachments) saveAttachmentSend(userId, id, sendingDraft)
     try {
       const data = await roomChatRpc('send', {
         p_room_id: id, p_client_id: pending.id, p_document: pending.document, p_files: pending.files,
@@ -641,7 +644,11 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
       if (alive.current && !controller.signal.aborted && draftsRef.current[id]?.pending?.id === pending.id) {
         if (cause?.code === 'P0002') {
           clearAttachmentSend(userId, id)
-          updateDraft(id, { ...saved, pending: null, replyUnavailable: true })
+          updateDraft(id, { ...saved, pending: null, replyUnavailable: true, attachmentUnavailable: false })
+        } else if (cause?.code === '42501' && cause.message === 'Files unavailable.') {
+          // The RPC checks for a previously committed send before rejecting its files.
+          clearAttachmentSend(userId, id)
+          updateDraft(id, { ...saved, pending: null, attachmentUnavailable: true })
         } else if (cause?.code === '42501') setError(true)
       }
     } finally {
@@ -836,16 +843,6 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
 
 export default function ChatRooms() {
   const { user, profile, loading } = useAuth(), { i18n } = useTranslation()
-  const account = useRef(null)
-  useEffect(() => {
-    if (loading) return
-    const next = user?.id || null, previous = account.current
-    if (previous && previous !== next) {
-      void clearAttachmentDrafts(previous)
-      clearAttachmentSends(previous)
-    }
-    account.current = next
-  }, [loading, user?.id])
   const { theme, isDark } = useNewsroomTheme()
   const locale = i18n.resolvedLanguage || i18n.language || 'vi', labels = roomChatCopy(locale)
   useDocumentTitle(labels.title)

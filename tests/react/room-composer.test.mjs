@@ -105,7 +105,7 @@ test('a .jpg is accepted when the browser labels it image/jpg', async () => {
   assert.throws(() => validateRoomFile({ name: 'photo.jpg', size: 0, type: 'image/jpeg' }), /ROOM_FILE_TYPE_SIZE/)
 })
 
-async function formattingComposer(t, { storage = new Map() } = {}) {
+async function formattingComposer(t, { storage = new Map(), attachments, pending = null, onSend = () => {} } = {}) {
   silenceRenderer(t)
   const labels = roomChatCopy('en')
   let editor
@@ -131,10 +131,10 @@ async function formattingComposer(t, { storage = new Map() } = {}) {
       '../lib/roomChat': { readRoomMedia: async () => null, cancelRoomAttachment: async () => {}, transferRoomAttachment: async () => null, discardRoomFile: async () => {}, uploadRoomFile: async () => {}, validateRoomFile() {} },
     },
   })
-  const initial = { document: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hello world' }] }] }, files: [], sticker: null, pending: null }
+  const initial = { document: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hello world' }] }] }, sticker: null, pending }
   function Harness() {
     const [draft, setDraft] = React.useState(initial)
-    return React.createElement(RoomComposer, { roomId: 'room-one', draft, onDraft: setDraft, onSend() {}, sending: false, archived: false, labels })
+    return React.createElement(RoomComposer, { roomId: 'room-one', draft, onDraft: setDraft, onSend, sending: false, archived: false, labels, attachments })
   }
   let renderer
   await act(async () => { renderer = create(React.createElement(Harness)) })
@@ -148,6 +148,54 @@ async function formattingComposer(t, { storage = new Map() } = {}) {
     marks: () => editor.getJSON().content[0].content[0].marks || [],
   }
 }
+
+test('a file uploading in this conversation does not block sending separately', async t => {
+  const submitted = []
+  const files = [{ id: 'pending-photo', name: 'photo.webp', size: 1024, state: 'uploading', progress: 25 }]
+  const f = await formattingComposer(t, { attachments: { items: () => files, loading: () => false }, onSend: options => submitted.push(options) })
+  assert.equal(f.button(f.labels.send).props.disabled, true)
+  await f.click(f.labels.mediaSendWithoutFiles)
+  assert.equal(submitted.length, 1)
+  assert.equal(submitted[0].withoutAttachments, true)
+  assert.equal(f.renderer.root.findByType('li').props['data-state'], 'uploading')
+})
+
+test('retrying a frozen message uses its saved payload while files rehydrate', async t => {
+  const submitted = []
+  const f = await formattingComposer(t, {
+    attachments: { items: () => [], loading: () => true }, pending: { id: 'original-client-id', files: [] },
+    onSend: options => submitted.push(options),
+  })
+  assert.equal(f.button(f.labels.retry).props.disabled, false)
+  assert.equal(f.button(f.labels.mediaSendWithoutFiles), undefined)
+  await act(async () => f.renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }))
+  assert.deepEqual(submitted, [undefined])
+})
+
+test('a session change fences pending file drafts and retry envelopes for the prior account', async () => {
+  const entries = new Map()
+  const sessionStorage = {
+    get length() { return entries.size }, key: index => [...entries.keys()][index],
+    getItem: key => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, value),
+    removeItem: key => entries.delete(key),
+  }
+  const drafts = await sourceModule('news-app/src/lib/roomAttachmentDrafts.js', { globals: { sessionStorage } })
+  const pending = { id: 'text-first', files: [] }
+  drafts.setRoomAttachmentAccount('alice')
+  drafts.saveAttachmentSend('alice', 'shared-room', { pending })
+  drafts.setRoomAttachmentAccount('alice')
+  assert.equal(drafts.readAttachmentSend('alice', 'shared-room').pending.id, pending.id)
+  drafts.setRoomAttachmentAccount('bob')
+  assert.equal(entries.size, 0)
+  drafts.saveAttachmentSend('alice', 'shared-room', { pending })
+  assert.equal(await drafts.saveAttachmentDraft('alice', 'shared-room', { id: 'old-file' }), false)
+  assert.equal(drafts.readAttachmentSend('alice', 'shared-room'), null)
+  drafts.saveAttachmentSend('bob', 'shared-room', { pending: { ...pending, id: 'bob-send' } })
+  assert.equal(entries.size, 1)
+  assert.equal(drafts.readAttachmentSend('bob', 'shared-room').pending.id, 'bob-send')
+  drafts.setRoomAttachmentAccount(null)
+  assert.equal(entries.size, 0)
+})
 
 test('the formatting row applies palette colours, sizes, lists, clearing and undo on the real editor', async t => {
   const f = await formattingComposer(t)

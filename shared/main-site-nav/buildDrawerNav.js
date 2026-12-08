@@ -26,9 +26,7 @@ export function buildMainSiteDrawerNav({
     label: link.label,
     index: index + 1,
     icon: link.icon,
-    // Contact now opens the customer workspace, including from the contact
-    // details page itself; it is no longer that page's current-page shortcut.
-    isCurrent: link.page === activePage && link.page !== 'Contact',
+    isCurrent: link.page === activePage,
     onClick: (e) => {
       e.preventDefault();
       navigateDrawerLink(link, onClose);

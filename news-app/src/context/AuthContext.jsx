@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react'
 import { loadSupabaseClient, mayHaveSupabaseSession } from '../lib/supabaseLoader'
+import { setRoomAttachmentAccount } from '../lib/roomAttachmentDrafts'
 
 const AuthContext = createContext(null)
 
@@ -62,6 +63,7 @@ export function AuthProvider({ children }) {
     const requestId = profileRequestRef.current + 1
     profileRequestRef.current = requestId
     const userId = nextSession?.user?.id ?? null
+    setRoomAttachmentAccount(userId)
     if (currentUserRef.current !== userId) setProfile(null)
     currentUserRef.current = userId
     setSession(nextSession)

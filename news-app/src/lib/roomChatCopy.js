@@ -84,6 +84,7 @@ const dmCopy = {
 const mediaCopy = {
   en: {
     mediaChoose: 'Choose attachments',
+    mediaSendWithoutFiles: 'Send without files',
     mediaOriginal: 'Send as original file',
     mediaOriginalHint: 'Original images keep their metadata. Up to 4 MB each.',
     media_queued: 'Waiting',
@@ -111,6 +112,7 @@ const mediaCopy = {
   },
   vi: {
     mediaChoose: 'Chọn tệp đính kèm',
+    mediaSendWithoutFiles: 'Gửi không kèm tệp',
     mediaOriginal: 'Gửi tệp gốc',
     mediaOriginalHint: 'Ảnh gốc giữ nguyên siêu dữ liệu. Tối đa 4 MB mỗi tệp.',
     media_queued: 'Đang chờ',

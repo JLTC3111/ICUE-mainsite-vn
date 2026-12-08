@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { DrawerMenu } from '@icue/drawer-menu'
+import { canShowStaffChatrooms } from '../../../shared/main-site-nav/useStaffChatrooms.js'
 import { useAuth } from '../context/AuthContext'
 import { DEFAULT_AVATAR } from '../lib/defaults'
 import { roomChatCopy } from '../lib/roomChatCopy'
@@ -26,7 +27,7 @@ function ChatHeader({ locale, onSignOut, appearance = 'light' }) {
   const { t } = useTranslation()
   const labels = roomChatCopy(locale)
   const { base, hashLink, peopleLink, structureLink } = useMainSite()
-  const { isAuthed, isAdmin, profile, signOut } = useAuth()
+  const { isAuthed, isAdmin, user, profile, signOut } = useAuth()
   const usesOverflowNav = useMediaQuery('(max-width: 860px)')
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
@@ -58,6 +59,7 @@ function ChatHeader({ locale, onSignOut, appearance = 'light' }) {
           hashLink={hashLink}
           peopleLink={peopleLink}
           orgHref={structureLink()}
+          staffChatrooms={canShowStaffChatrooms(user, profile?.id === user?.id ? profile?.role : null)}
           drawerClassName="nav-drawer--fade-close"
           headerAboveDrawer
         />

@@ -1,7 +1,9 @@
 import { memo, useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import DrawerMenuPanel from './DrawerMenuPanel'
-import { customerChatroomUrl } from '../site-routes/customerChatroom.js'
+import { staffChatroomsLink } from '../main-site-nav/navLinks.jsx'
+import { useStaffChatrooms } from '../main-site-nav/useStaffChatrooms.js'
+import { contactPageUrl } from '../site-routes/mainSitePaths.js'
 
 const Icon = ({ children }) => (
   <svg
@@ -84,7 +86,7 @@ function buildSubAppLinks({ hashLink, orgHref, currentPage, close, t, locale }) 
     },
     {
       key: 'contact',
-      href: customerChatroomUrl(locale),
+      href: contactPageUrl(locale),
       label: t('drawer.contact'),
       index: 7,
       onClick: close,
@@ -97,12 +99,12 @@ function buildSubAppLinks({ hashLink, orgHref, currentPage, close, t, locale }) 
   ]
 }
 
-function buildSubAppPeople({ peopleLink, currentPage, close, t, peopleOpen, setPeopleOpen }) {
+function buildSubAppPeople({ peopleLink, currentPage, close, t, peopleOpen, setPeopleOpen, index }) {
   return {
     open: peopleOpen,
     onToggle: () => setPeopleOpen((v) => !v),
     label: t('drawer.people'),
-    index: 8,
+    index,
     icon: () => (
       <Icon><path strokeLinecap="round" strokeLinejoin="round" d="M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.21a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z" /></Icon>
     ),
@@ -131,8 +133,10 @@ function buildSubAppPeople({ peopleLink, currentPage, close, t, peopleOpen, setP
   }
 }
 
-function DrawerMenu({ hashLink, peopleLink, orgHref, currentPage, ...panelProps }) {
+function DrawerMenu({ hashLink, peopleLink, orgHref, currentPage, staffChatrooms, ...panelProps }) {
   const { t, i18n } = useTranslation()
+  const locale = i18n?.resolvedLanguage || i18n?.language
+  const showStaffChatrooms = useStaffChatrooms(staffChatrooms)
   const [peopleOpen, setPeopleOpen] = useState(true)
   const [open, setOpen] = useState(false)
 
@@ -140,8 +144,11 @@ function DrawerMenu({ hashLink, peopleLink, orgHref, currentPage, ...panelProps 
     setOpen(false)
   }, [])
 
-  const links = buildSubAppLinks({ hashLink, orgHref, currentPage, close, t, locale: i18n?.resolvedLanguage || i18n?.language })
-  const people = buildSubAppPeople({ peopleLink, currentPage, close, t, peopleOpen, setPeopleOpen })
+  const links = buildSubAppLinks({ hashLink, orgHref, currentPage, close, t, locale })
+  if (showStaffChatrooms) {
+    links.push({ ...staffChatroomsLink(locale), key: 'chatrooms', index: links.length + 1, onClick: close })
+  }
+  const people = buildSubAppPeople({ peopleLink, currentPage, close, t, peopleOpen, setPeopleOpen, index: links.length + 1 })
 
   return (
     <DrawerMenuPanel

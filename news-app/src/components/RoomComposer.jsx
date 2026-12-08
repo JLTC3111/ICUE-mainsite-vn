@@ -82,7 +82,7 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
         const current = latest.current
         const text = roomDocumentText(current.draft.document)
         const ready = !current.editing || roomDocumentHasContent(current.draft.document) || current.draft.stickers?.length
-        if (!current.sending && !current.archived && !current.upload && text.length <= 4000 && ready) current.onSend()
+        if (!current.sending && !current.archived && (current.draft.pending || !current.upload) && text.length <= 4000 && ready) current.onSend()
         return true
       },
       handlePaste: (_view, event) => {
@@ -107,10 +107,14 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
     attachments?.add(roomId, selected, original)
   }
   const length = roomDocumentText(draft.document).length
+  const hasContent = roomDocumentHasContent(draft.document)
+  const canStart = !archived && !sending && length <= 4000
+  const canReply = draft.replyToId == null || Boolean(quote)
   const canSend = editing
-    ? !sending && length <= 4000 && (roomDocumentHasContent(draft.document) || draft.stickers?.length)
-    : !archived && !upload && !sending && length <= 4000 &&
-      (pending || ((draft.replyToId == null || quote) && (roomDocumentHasContent(draft.document) || draft.sticker || files.length)))
+    ? !sending && length <= 4000 && (hasContent || draft.stickers?.length)
+    : canStart && (pending || (!upload && canReply && (hasContent || draft.sticker || files.length)))
+  const canSendWithoutFiles = !editing && canStart && canReply && !pending && upload && files.length > 0 && (hasContent || draft.sticker)
+  const issue = draft.attachmentUnavailable ? 'mediaUnavailable' : error
   const submitLabel = editing ? (sending ? labels.sending : labels.saveEdit) : sending ? labels.sending : pending ? labels.retry : labels.send
   const locked = !editor || Boolean(pending || sending || archived)
   const run = command => { if (editor) command(editor.chain().focus()).run(); setMenu(null) }
@@ -129,7 +133,8 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
     {pending && (direct || !sending) && <p className="room-composer__pending" data-state={direct ? sending ? 'sending' : 'failed' : undefined} role="status">
       {sending ? labels.sending : direct ? labels.dmSendFailed : labels.failed}
     </p>}
-    {error && <p className="room-chat__error" role="alert">{labels[error]} <button type="button" onClick={() => setError('')}>{labels.close}</button></p>}
+    {issue && <p className="room-chat__error" role="alert">{labels[issue]} <button type="button"
+      onClick={() => draft.attachmentUnavailable ? onDraft({ ...draft, attachmentUnavailable: false }) : setError('')}>{labels.close}</button></p>}
     {draft.replyToId != null && !editing && <div className="room-composer__quote" role="group" aria-label={labels.replyingTo}>
       <RoomQuote quote={quote} labels={labels} />
       <button type="button" aria-label={labels.dismissQuote} title={labels.dismissQuote} disabled={Boolean(pending || sending)} onClick={onClearQuote}><X size={17} aria-hidden="true" /></button>
@@ -141,6 +146,8 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
       {files.map(item => <LocalAttachment key={item.id} item={item} roomId={roomId} attachments={attachments}
         labels={labels} locale={locale} locked={Boolean(pending || sending || archived)} />)}
     </ul>}
+    {canSendWithoutFiles && <button className="room-composer__send-without-files" type="button"
+      onClick={() => onSend({ withoutAttachments: true })}>{labels.mediaSendWithoutFiles}</button>}
     <div className="room-composer__row">
       <div className="room-composer__editor"><EditorContent editor={editor} /></div>
       <div className="room-composer__toolbar" role="group" aria-label={labels.composerActions}>

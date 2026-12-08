@@ -22,12 +22,14 @@ import {
 } from './navContent';
 import {
   MAIN_SITE_PAGE_PATHS,
+  contactPageUrl,
   mainSiteOriginForLocale,
   resolveMainSiteLink,
   withLocale,
 } from '../site-routes/mainSitePaths.js';
 import MainSiteHeader from './MainSiteHeader';
-import { customerChatroomUrl } from '../site-routes/customerChatroom.js';
+import { staffChatroomsLink } from './navLinks';
+import { useStaffChatrooms } from './useStaffChatrooms';
 import { pageThemeLabel } from '../ui/pageTheme.js';
 import './MainSiteNav.css';
 
@@ -43,7 +45,7 @@ function shouldExpandDock(scrollY = 0) {
 }
 
 function localeHrefForNavLink(link, locale) {
-  if (link.page === 'Contact') return customerChatroomUrl(locale);
+  if (link.page === 'Contact') return contactPageUrl(locale);
   if (typeof window === 'undefined' || !locale || !MAIN_SITE_PAGE_PATHS[link.page]) {
     return withLocale(link.href, locale);
   }
@@ -362,18 +364,14 @@ export default function MainSiteNav({
   }, []);
 
   const labels = useMemo(() => resolveNavLabels(labelOverrides), [labelOverrides]);
+  const showStaffChatrooms = useStaffChatrooms();
 
   const sourceLinks = drawerLinks ?? (isStandalone ? STANDALONE_DRAWER_LINKS : DRAWER_LINKS);
-  const drawerLinkConfig = useMemo(
-    () => localizeNavLinks(
-      sourceLinks.map((link) => ({
-        ...link,
-        href: localeHrefForNavLink(link, locale),
-      })),
-      labels,
-    ),
-    [labels, locale, sourceLinks],
-  );
+  const drawerLinkConfig = useMemo(() => {
+    const links = sourceLinks.map((link) => ({ ...link, href: localeHrefForNavLink(link, locale) }));
+    if (showStaffChatrooms) links.push(staffChatroomsLink(locale));
+    return localizeNavLinks(links, labels);
+  }, [labels, locale, showStaffChatrooms, sourceLinks]);
   const peopleSubmenu = useMemo(
     () => {
       const localized = localizePeopleSubmenu(PEOPLE_SUBMENU, labels);

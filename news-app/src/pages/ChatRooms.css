@@ -362,6 +362,18 @@
   max-height: clamp(74px, 23dvh, 152px);
   overflow: auto;
 }
+.room-composer__send-without-files {
+  display: block;
+  min-height: 32px;
+  margin: 0 0 4px auto;
+  padding: 4px 8px;
+  border: 1px solid var(--room-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--room-link);
+  font-size: clamp(12px, 1.3vw, 13px);
+}
+.room-composer__send-without-files:hover { background: var(--room-selected); }
 .room-media-draft, .room-media-recovery li {
   display: flex;
   align-items: center;

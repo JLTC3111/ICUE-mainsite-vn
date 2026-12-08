@@ -1,15 +1,12 @@
 # Authenticated ICUE chatrooms
 
-The new workspace is `/newsroom/chatrooms`, linked from the customer portal,
-support inbox, site Contact navigation, home contact CTA, collaboration footers,
-FAQ help CTA, newsroom callout and chatbot contact replies. These customer
-links preserve the selected language, hand English-host visitors to the
-Vietnamese newsroom host, and keep local previews on their local host. Signed-out
-visitors reach the chatroom's sign-in gate. Direct email/phone links, legal
-contacts and recruitment application actions retain their specific destinations.
-Existing guest support and saved one-to-one support remain
-available. This change is prepared in the repository; it has not been deployed
-to the live website or production database.
+Contact links open the public form at `/contact`. A separate Chatrooms navigation
+item appears for signed-in accounts with an internal Chatrooms role. It opens
+`/newsroom/chatrooms` in the selected language. The English landing site hands
+both destinations to the Vietnamese host, where Chatrooms checks its own session
+and room memberships. Signed-out users who open Chatrooms directly see the
+sign-in screen. Customers can still open assigned rooms through the existing
+Chatrooms links in the portal and team chat.
 
 ## Accounts and access
 

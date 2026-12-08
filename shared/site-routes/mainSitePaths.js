@@ -130,6 +130,11 @@ export const MAIN_SITE_PAGE_PATHS = {
   orgStructure: '/structure/',
 }
 
+export function contactPageUrl(locale = 'vi', sourceOrigin = typeof window === 'undefined' ? SITES.vi : window.location.origin) {
+  const path = withLocale(MAIN_SITE_PAGE_PATHS.Contact, normalizeUiLocale(locale, 'vi'))
+  return sourceOrigin === SITES.en ? `${SITES.vi}${path}` : path
+}
+
 /**
  * Pages served from icue.vn, regardless of UI language, so every app's
  * link to them points at this host with `?lang=` carrying the reader's choice.

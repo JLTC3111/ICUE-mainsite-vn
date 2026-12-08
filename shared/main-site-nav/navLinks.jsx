@@ -1,4 +1,4 @@
-import { newsroomUrl } from '../site-routes/mainSitePaths.js';
+import { MAIN_SITE_PAGE_PATHS, newsroomUrl, normalizeUiLocale } from '../site-routes/mainSitePaths.js';
 import { customerChatroomUrl } from '../site-routes/customerChatroom.js';
 
 const IconHome = () => (
@@ -71,6 +71,22 @@ const IconCommunity = (props) => (
   </svg>
 );
 
+const IconChatrooms = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M21 16a2 2 0 0 1-2 2H8l-5 3V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" />
+  </svg>
+);
+
+export function staffChatroomsLink(locale) {
+  return {
+    page: 'Chatrooms',
+    href: customerChatroomUrl(locale),
+    label: normalizeUiLocale(locale, 'vi') === 'vi' ? 'Phòng trò chuyện' : 'Chatrooms',
+    icon: IconChatrooms,
+  };
+}
+
 export const DRAWER_LINKS = [
   { page: 'Home', href: '#/Home', label: 'Trang Chủ', icon: IconHome, closeOnly: true },
   { page: 'orgStructure', href: '/structure/', label: 'Cơ Cấu & Tổ Chức', icon: IconOrg, closeOnly: true },
@@ -79,7 +95,7 @@ export const DRAWER_LINKS = [
   { page: 'News', href: '#/News', label: 'Tin Tức & Sự Kiện', icon: IconNews, closeOnly: true },
   { page: 'communityActivities', href: '#/communityActivities', label: 'Hoạt Động Cộng Đồng', icon: IconCommunity, closeOnly: true, drawerOnly: true },
   { page: 'aboutUs', href: '#/aboutUs', label: 'Về Chúng Tôi', icon: IconAbout, closeOnly: true },
-  { page: 'Contact', href: customerChatroomUrl('vi'), label: 'Liên Hệ', icon: IconContact },
+  { page: 'Contact', href: MAIN_SITE_PAGE_PATHS.Contact, label: 'Liên Hệ', icon: IconContact },
 ];
 
 /** Path-based drawer links for the standalone home React app. */
@@ -91,7 +107,7 @@ export const STANDALONE_DRAWER_LINKS = [
   { page: 'News', href: newsroomUrl('vi'), label: 'Tin Tức & Sự Kiện', icon: IconNews, closeOnly: true },
   { page: 'communityActivities', href: '/community-activities', label: 'Hoạt Động Cộng Đồng', icon: IconCommunity, closeOnly: true, drawerOnly: true },
   { page: 'aboutUs', href: '/about-us', label: 'Về Chúng Tôi', icon: IconAbout, closeOnly: true },
-  { page: 'Contact', href: customerChatroomUrl('vi'), label: 'Liên Hệ', icon: IconContact },
+  { page: 'Contact', href: MAIN_SITE_PAGE_PATHS.Contact, label: 'Liên Hệ', icon: IconContact },
 ];
 
 export const PEOPLE_SUBMENU = {
