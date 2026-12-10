@@ -16,11 +16,12 @@ import LatticeLoader from '../../../shared/ui/LatticeLoader.jsx'
 import RoomMessage from '../components/RoomMessage'
 import RoomComposer from '../components/RoomComposer'
 import { roomChatCopy } from '../lib/roomChatCopy'
-import { clearAttachmentSend, clearAttachmentSends, readAttachmentSend, saveAttachmentSend } from '../lib/roomAttachmentDrafts'
+import { clearAttachmentSend, clearAttachmentSends, flushRoomTextDrafts, readAttachmentSend, readRoomTextDraft, saveAttachmentSend, saveRoomTextDraft } from '../lib/roomAttachmentDrafts'
 import { recordRoomNetwork, roomChatRpc, subscribeDirectInbox, subscribeRoomActivity } from '../lib/roomChat'
 import { afterDmCursor, applyDmPage, newerDmState } from '../lib/directMessages'
 import { EMPTY_ROOM_DOCUMENT, mergeRoomMessages, normalizeRoomDocument, roomDocumentHasContent } from '../lib/roomDocument'
-import { createRoomRefresher, quoteFromRoomMessage, readRoomHistory, refreshRoomTimeline } from '../lib/roomTimeline'
+import { createRoomRefresher, isRoomVoiceFile, quoteFromRoomMessage, readRoomHistory, refreshRoomTimeline } from '../lib/roomTimeline'
+import { createRoomVoicePlayback } from '../lib/roomVoicePlayback'
 import './ChatRooms.css'
 
 const newDraft = () => ({ document: EMPTY_ROOM_DOCUMENT, sticker: null, pending: null, replyToId: null })
@@ -275,6 +276,7 @@ function RoomDirectory({ people, currentDirect, userId, labels, availability, on
 
 function RoomWorkspace({ userId, user, profile, locale, labels }) {
   const attachments = useRoomAttachments(userId)
+  const [voicePlayback] = useState(createRoomVoicePlayback)
   const [bootstrap, setBootstrap] = useState(null)
   const [selectedId, setSelectedId] = useState('')
   const [threads, setThreads] = useState({})
@@ -317,6 +319,7 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
   const writableRoom = roomId && !readOnly(room) ? roomId : null
   const draft = drafts[selectedId] || newDraft()
   const threadVisible = !mobile || threadOpen
+  useLayoutEffect(() => () => voicePlayback.stop(), [voicePlayback, roomId, threadVisible])
   const dmVisible = threadVisible && !panel
   const { viewRef, remember: rememberScroll } = useRoomScroll(roomId, current?.messages, threadVisible, jump, dmState?.first_unread_id)
   const requestRefresh = useCallback(() => refresh.current?.({ bootstrap: true, sync: true }), [])
@@ -343,12 +346,19 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
   useEffect(() => {
     alive.current = true
     const activeSends = sends.current
+    const exitPage = () => { flushRoomTextDrafts(); voicePlayback.stop() }
+    const visibility = () => { if (document.hidden) voicePlayback.stop() }
+    window.addEventListener('pagehide', exitPage)
+    document.addEventListener('visibilitychange', visibility)
     return () => {
       alive.current = false
+      window.removeEventListener('pagehide', exitPage)
+      document.removeEventListener('visibilitychange', visibility)
+      flushRoomTextDrafts()
       history.current?.abort()
       for (const controller of activeSends.values()) controller.abort()
     }
-  }, [])
+  }, [voicePlayback])
 
   useEffect(() => {
     if (!chatMemberRoles.has(bootstrap?.account?.role)) return undefined
@@ -377,17 +387,20 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
     if (!alive.current || !allowedRef.current.has(id)) return
     draftsRef.current = { ...draftsRef.current, [id]: next }
     setDrafts(draftsRef.current)
-  }, [])
+    saveRoomTextDraft(userId, id, next)
+  }, [userId])
 
   const updateThread = useCallback((id, next) => {
     if (!alive.current || !allowedRef.current.has(id)) return
     threadsRef.current = { ...threadsRef.current, [id]: next }
     setThreads(threadsRef.current)
-    const pending = draftsRef.current[id]?.pending
+    const saved = draftsRef.current[id], pending = saved?.pending
     if (pending && next.messages.some(message => message.client_id === pending.id && message.user_id === userId)) {
-      attachments.consume(id, pending.files)
+      attachments.consume(id, pending.files, pending.voiceId)
       clearAttachmentSend(userId, id)
-      updateDraft(id, newDraft())
+      updateDraft(id, pending.voiceId
+        ? { ...saved, pending: null, replyToId: null, replyVoiceOnly: false, replyUnavailable: false, attachmentUnavailable: false }
+        : newDraft())
     }
   }, [attachments, updateDraft, userId])
 
@@ -416,9 +429,13 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
     if (!writableRoom) return
     void attachments.hydrate(writableRoom)
     const restored = readAttachmentSend(userId, writableRoom)
-    if (!Array.isArray(restored?.pending?.files) || draftsRef.current[writableRoom]) return
-    if (threadsRef.current[writableRoom]?.messages.some(message => message.client_id === restored.pending.id && message.user_id === userId)) {
+    if (draftsRef.current[writableRoom]) return
+    if (!Array.isArray(restored?.pending?.files)) {
+      const textDraft = readRoomTextDraft(userId, writableRoom)
+      if (textDraft) updateDraft(writableRoom, { ...newDraft(), ...textDraft })
+    } else if (threadsRef.current[writableRoom]?.messages.some(message => message.client_id === restored.pending.id && message.user_id === userId)) {
       clearAttachmentSend(userId, writableRoom)
+      if (restored.pending.voiceId) updateDraft(writableRoom, { ...newDraft(), document: restored.document, sticker: restored.sticker })
     } else updateDraft(writableRoom, restored)
   }, [attachments, updateDraft, userId, writableRoom])
 
@@ -607,20 +624,26 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
     updateThread(id, { ...previous, revision: null, messages: mergeRoomMessages(previous.messages, [message]) })
   }
 
-  async function send({ withoutAttachments = false } = {}) {
+  async function send({ withoutAttachments = false, voiceId = null } = {}) {
     const id = selectedRef.current, saved = draftsRef.current[id] || newDraft()
     if (id !== roomId || readOnly(room) || sends.current.has(id)) return
     let pending = saved.pending
     if (!pending) {
       if (saved.replyToId != null && !quoteForDraft) return
-      const files = withoutAttachments ? [] : attachments.ready(id)
-      if (!withoutAttachments && (attachments.loading(id) || attachments.items(id).length !== files.length)) return
-      let document
-      try {
-        document = normalizeRoomDocument({ ...saved.document, content: [...saved.document.content, ...(saved.sticker ? [{ type: 'sticker', attrs: { name: saved.sticker } }] : [])] })
-      } catch { setError(true); return }
-      if (!roomDocumentHasContent(document) && !files.length) return
-      pending = { id: crypto.randomUUID(), document, files: files.map(file => file.id), replyToId: saved.replyToId }
+      if (voiceId) {
+        if (attachments.voice(id)?.id !== voiceId) return
+        pending = { id: voiceId, voiceId, document: EMPTY_ROOM_DOCUMENT, files: [], replyToId: saved.replyToId }
+      } else {
+        if (saved.replyVoiceOnly) return
+        const files = withoutAttachments ? [] : attachments.ready(id)
+        if (!withoutAttachments && (attachments.loading(id) || attachments.items(id).length !== files.length)) return
+        let document
+        try {
+          document = normalizeRoomDocument({ ...saved.document, content: [...saved.document.content, ...(saved.sticker ? [{ type: 'sticker', attrs: { name: saved.sticker } }] : [])] })
+        } catch { setError(true); return }
+        if (!roomDocumentHasContent(document) && !files.length) return
+        pending = { id: crypto.randomUUID(), document, files: files.map(file => file.id), replyToId: saved.replyToId }
+      }
     }
     const controller = new AbortController()
     let confirmed = false
@@ -629,8 +652,16 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
     setSending(previous => new Set(previous).add(id))
     const sendingDraft = { ...saved, pending, attachmentUnavailable: false }
     updateDraft(id, sendingDraft)
-    if (pending.files.length || withoutAttachments) saveAttachmentSend(userId, id, sendingDraft)
+    if (pending.voiceId || pending.files.length || withoutAttachments) saveAttachmentSend(userId, id, sendingDraft)
     try {
+      if (pending.voiceId && !pending.files.length) {
+        const file = await attachments.stageVoice(id, pending.voiceId, controller.signal)
+        if (!file?.id || controller.signal.aborted || draftsRef.current[id]?.pending?.id !== pending.id) return
+        pending = { ...pending, files: [file.id] }
+        const staged = { ...sendingDraft, pending }
+        updateDraft(id, staged)
+        saveAttachmentSend(userId, id, staged)
+      }
       const data = await roomChatRpc('send', {
         p_room_id: id, p_client_id: pending.id, p_document: pending.document, p_files: pending.files,
         ...(pending.replyToId == null ? {} : { p_reply_to_id: pending.replyToId }),
@@ -642,14 +673,22 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
       setError(false)
     } catch (cause) {
       if (alive.current && !controller.signal.aborted && draftsRef.current[id]?.pending?.id === pending.id) {
-        if (cause?.code === 'P0002') {
+        if (pending.voiceId && !pending.files.length) {
+          clearAttachmentSend(userId, id)
+          updateDraft(id, { ...saved, pending: null, attachmentUnavailable: !attachments.voice(id) })
+          if (cause?.status === 403) void requestRefresh()
+        } else if (cause?.code === 'P0002') {
           clearAttachmentSend(userId, id)
           updateDraft(id, { ...saved, pending: null, replyUnavailable: true, attachmentUnavailable: false })
         } else if (cause?.code === '42501' && cause.message === 'Files unavailable.') {
           // The RPC checks for a previously committed send before rejecting its files.
           clearAttachmentSend(userId, id)
+          if (pending.voiceId) attachments.recheckVoice(id, pending.voiceId)
           updateDraft(id, { ...saved, pending: null, attachmentUnavailable: true })
-        } else if (cause?.code === '42501') setError(true)
+        } else if (cause?.code === '42501') {
+          setError(true)
+          if (pending.voiceId) void requestRefresh()
+        }
       }
     } finally {
       sends.current.delete(id)
@@ -730,11 +769,12 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
     selectConversation(opened.id)
   }
 
-  function setReply(messageId) {
+  function setReply(messageId, voiceOnly = false) {
     const saved = draftsRef.current[roomId] || newDraft()
     if (saved.pending || sends.current.has(roomId)) return
-    updateDraft(roomId, { ...saved, replyToId: messageId, replyUnavailable: false })
-    viewRef.current?.parentElement.querySelector('.room-chat__thread > .room-composer .room-composer__input')?.focus({ preventScroll: true })
+    updateDraft(roomId, { ...saved, replyToId: messageId, replyUnavailable: false, replyVoiceOnly: voiceOnly })
+    const control = voiceOnly ? '.room-composer__mic' : '.room-composer__input'
+    viewRef.current?.parentElement.querySelector(`.room-chat__thread > .room-composer ${control}`)?.focus({ preventScroll: true })
   }
 
   const canManageRoom = Boolean(bootstrap?.can_manage && room && room.kind !== 'dm')
@@ -818,18 +858,20 @@ function RoomWorkspace({ userId, user, profile, locale, labels }) {
               <RoomMessage roomId={roomId} userId={userId} message={message} labels={labels} locale={locale} archived={readOnly(room)}
                 direct={directMode} receipt={directMode && !afterDmCursor(message.id, dmState.peer_read_id)}
                 onUpdated={directMode ? undefined : next => mergeMessage(roomId, next)}
-                onReply={roomActions && !draft.pending && !sending.has(roomId) ? setReply : undefined}
-                onJump={id => void loadEarlier(id)} onRefresh={directMode ? requestDmSync : requestRefresh} allowReactions={roomActions} />
+                onReply={!draft.pending && !sending.has(roomId) ? setReply : undefined}
+                onJump={id => void loadEarlier(id)} onRefresh={directMode ? requestDmSync : requestRefresh}
+                allowReactions={roomActions || message.files?.some(isRoomVoiceFile)}
+                voicePlayback={voicePlayback} onMediaDenied={requestRefresh} />
             </Fragment>)}
           </div>
           {directMode && !readOnly(room) && <div className="room-chat__typing" role="status">
             {dmLive.typing && <span><i aria-hidden="true" />{labels.dmTyping}</span>}
           </div>}
-          {current && (readOnly(room) ? <p className="room-chat__read-only">{room.archived ? labels.archived : labels.dmReadOnly}</p> : <RoomComposer
+          {current && threadVisible && (readOnly(room) ? <p className="room-chat__read-only">{room.archived ? labels.archived : labels.dmReadOnly}</p> : <RoomComposer
             key={`${roomId}:${locale}`} roomId={roomId} draft={draft} onDraft={next => updateDraft(roomId, next)} onSend={send} sending={sending.has(roomId)} labels={labels}
-            attachments={attachments} locale={locale}
+            attachments={attachments} locale={locale} voicePlayback={voicePlayback}
             direct={directMode} onTyping={directMode ? dmLive.announceTyping : undefined}
-            quote={quoteForDraft} onClearQuote={() => updateDraft(roomId, { ...draftsRef.current[roomId], replyToId: null, replyUnavailable: false })} />)}
+            quote={quoteForDraft} onClearQuote={() => updateDraft(roomId, { ...draftsRef.current[roomId], replyToId: null, replyUnavailable: false, replyVoiceOnly: false })} />)}
         </section> : <div className="room-chat__empty"><MessageSquare size={32} aria-hidden="true" /><p>{bootstrap.rooms.length ? labels.choose : labels.noRooms}</p></div>}
       </div>
       {panel === 'directory' && showDirectory && <RoomDirectory people={people} currentDirect={room?.peer?.id} userId={userId} labels={labels}

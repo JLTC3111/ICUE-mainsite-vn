@@ -3,11 +3,13 @@ import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import { Color, FontSize, TextStyle } from '@tiptap/extension-text-style'
-import { ALargeSmall, ArrowUp, Baseline, Eraser, IndentDecrease, IndentIncrease, List, ListOrdered, Maximize2, Minimize2, Paperclip, Redo2, Smile, Type, Undo2, X } from 'lucide-react'
+import { ALargeSmall, ArrowUp, Baseline, Eraser, IndentDecrease, IndentIncrease, List, ListOrdered, Maximize2, Mic, Minimize2, Paperclip, Redo2, Smile, Type, Undo2, X } from 'lucide-react'
 import { RoomSticker } from './RoomMessage'
 import RoomQuote from './RoomQuote'
 import { EMPTY_ROOM_DOCUMENT, ROOM_FONT_SIZES, ROOM_LIST_DEPTH, ROOM_STICKERS, ROOM_TEXT_COLORS, ROOM_TEXT_COLOR_NAMES, normalizeRoomDocument, roomDocumentHasContent, roomDocumentText } from '../lib/roomDocument'
 import { LocalAttachment } from './RoomMedia'
+import RoomVoiceComposer from './RoomVoiceComposer'
+import useRoomVoiceRecording from '../hooks/useRoomVoiceRecording'
 
 const FORMATTING_KEY = 'icue.room.formatting'
 const SIZES = [['small', ROOM_FONT_SIZES.small], ['normal', null], ['large', ROOM_FONT_SIZES.large], ['huge', ROOM_FONT_SIZES.huge]]
@@ -39,21 +41,31 @@ const listDepth = editor => {
   return depth
 }
 
-export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, labels, archived, editing = false, onCancel, quote, onClearQuote, direct, onTyping, attachments, locale }) {
+export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, labels, archived, editing = false, onCancel, quote, onClearQuote, direct, onTyping, attachments, locale, voicePlayback }) {
   const [stickersOpen, setStickersOpen] = useState(false), [error, setError] = useState('')
   const [formatting, setFormatting] = useState(formattingPreference), [expanded, setExpanded] = useState(false), [menu, setMenu] = useState(null)
   const fileInput = useRef(null), originalInput = useRef(null)
   const files = attachments?.items(roomId) || []
   const upload = !editing && (attachments?.loading(roomId) || files.some(item => item.state !== 'uploaded'))
-  const latest = useRef({ draft, onDraft, onSend, sending, archived, upload, editing, onTyping })
-  useEffect(() => { latest.current = { draft, onDraft, onSend, sending, archived, upload, editing, onTyping } }, [draft, onDraft, onSend, sending, archived, upload, editing, onTyping])
+  const pending = draft.pending, voicePending = pending?.voiceId ? pending : null
+  const voice = voicePlayback && attachments?.voice(roomId)
+  const voiceEnabled = Boolean(voicePlayback && !editing && !archived && !sending && !pending && !attachments?.loading(roomId))
+  const recorder = useRoomVoiceRecording({
+    enabled: voiceEnabled,
+    onRecorded: (source, details) => attachments.addVoice(roomId, source, details),
+    beforeStart: voicePlayback?.stop,
+  })
+  const blockTextSend = Boolean(voicePending || draft.replyVoiceOnly || recorder.state !== 'idle')
+  const latest = useRef({ draft, onDraft, onSend, sending, archived, upload, editing, onTyping, blockTextSend })
+  useEffect(() => {
+    latest.current = { draft, onDraft, onSend, sending, archived, upload, editing, onTyping, blockTextSend }
+  }, [draft, onDraft, onSend, sending, archived, upload, editing, onTyping, blockTextSend])
   useEffect(() => {
     if (!menu) return undefined
     const close = event => { if (!event.target?.closest?.('.room-composer__menu-anchor')) setMenu(null) }
     document.addEventListener('pointerdown', close)
     return () => document.removeEventListener('pointerdown', close)
   }, [menu])
-  const pending = draft.pending
   const formatHint = labels.formatHint?.replace('{key}', shortcutKey())
   const editor = useEditor({
     extensions: [StarterKit.configure({ blockquote: false, code: false, codeBlock: false, heading: false, horizontalRule: false, link: false, hardBreak: false }), TextStyle, RoomColor, FontSize, Placeholder.configure({ placeholder: labels.editor })],
@@ -82,7 +94,8 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
         const current = latest.current
         const text = roomDocumentText(current.draft.document)
         const ready = !current.editing || roomDocumentHasContent(current.draft.document) || current.draft.stickers?.length
-        if (!current.sending && !current.archived && (current.draft.pending || !current.upload) && text.length <= 4000 && ready) current.onSend()
+        if (!current.sending && !current.archived && !current.blockTextSend && (current.draft.pending || !current.upload)
+          && text.length <= 4000 && ready) current.onSend()
         return true
       },
       handlePaste: (_view, event) => {
@@ -108,7 +121,7 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
   }
   const length = roomDocumentText(draft.document).length
   const hasContent = roomDocumentHasContent(draft.document)
-  const canStart = !archived && !sending && length <= 4000
+  const canStart = !archived && !sending && !blockTextSend && length <= 4000
   const canReply = draft.replyToId == null || Boolean(quote)
   const canSend = editing
     ? !sending && length <= 4000 && (hasContent || draft.stickers?.length)
@@ -130,7 +143,7 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
   const marks = [['bold', <b key="b">B</b>], ['italic', <i key="i">I</i>], ['underline', <u key="u">U</u>], ['strike', <s key="s">S</s>]]
   return <form className={`room-composer${expanded ? ' room-composer--expanded' : ''}`} onSubmit={event => { event.preventDefault(); if (canSend) onSend() }}
     onKeyDown={event => { if (isShortcut(event)) { event.preventDefault(); toggleFormatting() } else if (event.key === 'Escape' && menu) { event.stopPropagation(); setMenu(null) } }}>
-    {pending && (direct || !sending) && <p className="room-composer__pending" data-state={direct ? sending ? 'sending' : 'failed' : undefined} role="status">
+    {pending && !voicePending && (direct || !sending) && <p className="room-composer__pending" data-state={direct ? sending ? 'sending' : 'failed' : undefined} role="status">
       {sending ? labels.sending : direct ? labels.dmSendFailed : labels.failed}
     </p>}
     {issue && <p className="room-chat__error" role="alert">{labels[issue]} <button type="button"
@@ -146,6 +159,12 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
       {files.map(item => <LocalAttachment key={item.id} item={item} roomId={roomId} attachments={attachments}
         labels={labels} locale={locale} locked={Boolean(pending || sending || archived)} />)}
     </ul>}
+    {voicePlayback && <RoomVoiceComposer recorder={recorder} item={voice} playback={voicePlayback} labels={labels}
+      pending={voicePending} sending={sending} locked={!voiceEnabled} canReply={canReply}
+      onSend={() => onSend({ voiceId: voicePending?.voiceId || voice.id })}
+      onCancel={() => attachments.cancel(roomId, voicePending.voiceId)}
+      onDiscard={() => attachments.remove(roomId, voice.id)}
+      onRecordAgain={() => { attachments.remove(roomId, voice.id); void recorder.start() }} />}
     {canSendWithoutFiles && <button className="room-composer__send-without-files" type="button"
       onClick={() => onSend({ withoutAttachments: true })}>{labels.mediaSendWithoutFiles}</button>}
     <div className="room-composer__row">
@@ -166,6 +185,10 @@ export default function RoomComposer({ roomId, draft, onDraft, onSend, sending, 
           <input ref={fileInput} type="file" name="room-media" accept=".png,.jpg,.jpeg,.webp,.mp4" multiple hidden onChange={event => chooseFiles(event, false)} />
           <input ref={originalInput} type="file" name="room-original" accept=".png,.jpg,.jpeg,.webp" multiple hidden onChange={event => chooseFiles(event, true)} />
         </div>}
+        {voicePlayback && <button type="button" className="room-composer__mic" aria-label={labels.voiceRecord} title={labels.voiceRecord}
+          disabled={!voiceEnabled || Boolean(voice) || recorder.state !== 'idle'} onClick={() => void recorder.start()}>
+          <Mic size={19} aria-hidden="true" />
+        </button>}
         <button type="button" className="room-composer__format-toggle" aria-label={labels.formatting} title={formatHint} aria-pressed={formatting} aria-controls={formatting ? `room-format-${roomId}${editing ? '-edit' : ''}` : undefined} onClick={toggleFormatting}><Type size={19} aria-hidden="true" /></button>
         {editing && <button type="button" aria-label={labels.cancel} title={labels.cancel} onClick={onCancel} disabled={Boolean(sending)}><X size={19} aria-hidden="true" /></button>}
         <button className="room-chat__primary room-composer__send" type="submit" disabled={!canSend} aria-label={submitLabel} title={pending ? submitLabel : labels.keyboard}><ArrowUp size={20} aria-hidden="true" /><span>{submitLabel}</span></button>

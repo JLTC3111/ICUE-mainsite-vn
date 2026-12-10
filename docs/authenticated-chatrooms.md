@@ -99,7 +99,7 @@ The desktop sidebar lists Rooms and Direct messages and saves its width on the
 device. Members opens the full directory and presence controls. Mobile opens
 the selected thread at full width with a back button. The message history
 scrolls independently of the header and composer, and remembers the reading
-position when switching conversations or loading earlier messages. Text drafts are held in memory for each conversation. Attachment drafts survive
+position when switching conversations or loading earlier messages. Each conversation's text draft survives a reload in the same tab. Attachment and recording drafts survive
 a reload on the same device while the account and room are still authorized. Chatrooms share the newsroom light/dark
 preference. New controls have English and Vietnamese copy.
 
@@ -238,6 +238,11 @@ Provider documentation: <https://proxycheck.io/api/>. Trusted IP context:
    `realtime.messages`. Keep the existing `supabase_realtime` publication
    enabled for the participant state table. Apply the SQL before releasing the
    Phase 2 client. A Phase 1 client can still use the existing message APIs.
+   Phase 3 adds `20261208133212_room_chat_media_lifecycle.sql` for durable
+   uploads and managed file recovery. Phase 4 adds
+   `20261209035131_room_chat_voice_messages.sql` for voice validation,
+   waveform metadata and DM voice interactions. Use the matching native file
+   function with the Phase 4 client.
 2. Deploy the Supabase Edge `room-chat-files` function with its pinned Deno lock
    and gateway JWT verification disabled for Vault-authenticated Cron calls.
    The handler itself verifies account access through checked RPCs and verifies
@@ -271,5 +276,12 @@ deno test --allow-read --node-modules-dir=none \
 No production users, customer messages or production Storage objects were
 created by this implementation's isolated tests.
 
-The private voice-note pilot is a separate phase, with a 60-second and 1 MB
-cap and a cleanup policy for abandoned and deleted recordings.
+## Chatrooms roadmap
+
+| Phase | Release scope |
+| --- | --- |
+| 1 | Authenticated rooms, the shared Chatrooms layout, the composer, and room replies and reactions. |
+| 2 | Private DMs with participant-scoped Realtime, read cursors, presence, typing and reconnection. |
+| 3 | Durable media uploads, thumbnails, draft recovery, private delivery and guarded attachment lifecycle management. The proposed permanent-removal policy requires explicit approval. |
+| 4 | Asynchronous voice messages in rooms and DMs. The pilot uses a 60-second and 1 MB cap, on-demand playback, and the shared media lifecycle. Implemented and tested locally. See the [verification report](icue-chatrooms-phase4-verification.md). |
+| 5 | Administration dashboard. Deferred. |

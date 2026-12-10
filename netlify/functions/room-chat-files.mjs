@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { createRoomFilesHandler } from '../../news-app/supabase/functions/room-chat-files/handler.mjs'
-import { prepareRoomImage, sanitizeRoomMedia } from './lib/room-media.mjs'
+import { prepareRoomImage, prepareRoomVoice, sanitizeRoomMedia } from './lib/room-media.mjs'
 
 let handler
 export default async function roomFiles(request) {
@@ -18,6 +18,7 @@ export default async function roomFiles(request) {
       sanitizeImage: sanitizeRoomMedia,
       sanitizeVideo: sanitizeRoomMedia,
       prepareImage: prepareRoomImage,
+      prepareVoice: prepareRoomVoice,
     })
   }
   return handler(request)

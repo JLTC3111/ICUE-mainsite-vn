@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useReducer } from 'react'
 import { cancelRoomAttachment, transferRoomAttachment } from '../lib/roomChat'
-import { describeRoomMedia, optimizeRoomPhoto, prepareRoomUpload, roomMediaError } from '../lib/roomImageOptimization'
+import { describeRoomMedia, optimizeRoomPhoto, prepareRoomUpload, roomMediaError, roomUploadDigest } from '../lib/roomImageOptimization'
 import { clearAttachmentDrafts, deleteAttachmentDraft, readAttachmentDrafts, readAttachmentRooms, saveAttachmentDraft } from '../lib/roomAttachmentDrafts'
 
 const EMPTY = []
 const MAX_TRANSFERS = 2
+const IN_FLIGHT = ['queued', 'optimizing', 'uploading']
 let encoding = Promise.resolve()
 
 function workerPhoto(file, signal) {
@@ -46,7 +47,7 @@ function errorLabel(error) {
 }
 
 function createAttachments(accountId, changed) {
-  const rooms = new Map(), loaded = new Set(), transfers = new Map()
+  const rooms = new Map(), loaded = new Set(), transfers = new Map(), voiceRequests = new Map()
   let allowed = new Set(), suspended = true, allowedKey
   const items = roomId => rooms.get(roomId) || EMPTY
 
@@ -77,7 +78,10 @@ function createAttachments(accountId, changed) {
     allowedKey = key
     for (const [roomId, files] of rooms) {
       if (ids.has(roomId)) continue
-      for (const item of files) transfers.get(item.id)?.abort()
+      for (const item of files) {
+        transfers.get(item.id)?.abort()
+        voiceRequests.get(item.id)?.reject(roomMediaError('mediaDenied'))
+      }
       rooms.delete(roomId)
       loaded.delete(roomId)
     }
@@ -96,6 +100,10 @@ function createAttachments(accountId, changed) {
     const active = items(roomId)
     const known = new Set(active.map(item => item.id))
     set(roomId, [...active, ...stored.filter(item => !known.has(item.id)).map(item => {
+      if (item.voice) {
+        return IN_FLIGHT.includes(item.state)
+          ? { ...item, state: 'failed', issue: 'mediaInterrupted', progress: 0 } : item
+      }
       const held = ['cancelled', 'failed'].includes(item.state)
       return { ...item, state: held ? item.state : 'queued', progress: 0 }
     })])
@@ -127,9 +135,14 @@ function createAttachments(accountId, changed) {
     }
     try {
       if (!current.prepared) {
-        const format = describeRoomMedia(current.source, current.original)
-        record({ state: format.optimize ? 'optimizing' : 'uploading' })
-        current.prepared = await prepareRoomUpload(current.source, current.original, signal, workerPhoto)
+        if (current.voice) {
+          const blob = current.source
+          current.prepared = { blob, mime: blob.type, name: current.name, mode: 'voice', hash: await roomUploadDigest(blob, signal) }
+        } else {
+          const format = describeRoomMedia(current.source, current.original)
+          record({ state: format.optimize ? 'optimizing' : 'uploading' })
+          current.prepared = await prepareRoomUpload(current.source, current.original, signal, workerPhoto)
+        }
       }
       signal.throwIfAborted()
       await record({ prepared: current.prepared, source: current.prepared.blob, state: 'uploading', progress: 0 }, true)
@@ -143,31 +156,38 @@ function createAttachments(accountId, changed) {
         },
       })
       if (!stillActive()) return
-      if (result.state === 'attached') { forget(roomId, item.id); return }
-      if (result.state !== 'ready' || !result.file?.id) throw new Error('ROOM_UPLOAD_STATE')
+      if (result.state === 'attached' && !current.voice) { forget(roomId, item.id); return }
+      if (!['ready', 'attached'].includes(result.state) || !result.file?.id) throw new Error('ROOM_UPLOAD_STATE')
       // Keep the prepared bytes and manifest for a reload or uncertain response.
-      record({ state: 'uploaded', file: result.file, progress: 100 }, true)
+      await record({ state: 'uploaded', file: result.file, progress: 100 }, true)
+      if (stillActive()) voiceRequests.get(item.id)?.resolve(result.file)
     } catch (error) {
-      record({ state: 'failed', issue: errorLabel(error) }, true)
+      if (!stillActive()) return
+      const issue = current.voice && error.status === 413 ? 'voiceTooLarge'
+        : current.voice && error.status === 415 ? 'voiceInvalid' : errorLabel(error)
+      record({ state: 'failed', issue }, true)
+      voiceRequests.get(item.id)?.reject(error)
     } finally {
       if (transfers.get(item.id) === controller) transfers.delete(item.id)
       pump()
     }
   }
   return {
-    items, allow, hydrate,
-    ready: roomId => items(roomId).filter(item => item.state === 'uploaded').map(item => item.file),
+    items: roomId => items(roomId).filter(item => !item.voice), allow, hydrate,
+    voice: roomId => items(roomId).find(item => item.voice),
+    ready: roomId => items(roomId).filter(item => !item.voice && item.state === 'uploaded').map(item => item.file),
     loading: roomId => Boolean(roomId && allowed.has(roomId) && !loaded.has(roomId)),
     start() { suspended = false; pump() },
     stop() {
       suspended = true
       for (const controller of transfers.values()) controller.abort()
       transfers.clear()
+      for (const request of voiceRequests.values()) request.reject(roomMediaError('mediaInterrupted'))
       for (const [roomId, files] of rooms) rooms.set(roomId, files.map(item => ['optimizing', 'uploading'].includes(item.state)
-        ? { ...item, state: 'queued' } : item))
+        ? { ...item, state: item.voice ? 'failed' : 'queued' } : item))
     },
     add(roomId, selected, original) {
-      if (!allowed.has(roomId) || items(roomId).length + selected.length > 5) return
+      if (!allowed.has(roomId) || items(roomId).filter(item => !item.voice).length + selected.length > 5) return
       const next = selected.map(source => {
         const entry = { id: crypto.randomUUID(), name: source.name, size: source.size, source, original, state: 'queued', progress: 0 }
         try { describeRoomMedia(source, original) }
@@ -178,10 +198,39 @@ function createAttachments(accountId, changed) {
       for (const item of next) persist(roomId, item)
       pump()
     },
+    addVoice(roomId, source, voice) {
+      if (!allowed.has(roomId) || items(roomId).some(item => item.voice)) return
+      const item = { id: crypto.randomUUID(), voice, source, name: source.name, size: source.size, state: 'recorded' }
+      set(roomId, [...items(roomId), item])
+      void persist(roomId, item)
+    },
+    async stageVoice(roomId, id, signal) {
+      await hydrate(roomId)
+      signal.throwIfAborted()
+      const item = items(roomId).find(file => file.id === id && file.voice)
+      if (!allowed.has(roomId) || !item?.source || voiceRequests.has(id)) throw roomMediaError('mediaUnavailable')
+      if (item.state === 'uploaded') return item.file
+      return new Promise((resolve, reject) => {
+        const finish = (error, file) => {
+          signal.removeEventListener('abort', abort)
+          voiceRequests.delete(id)
+          if (error) reject(error)
+          else resolve(file)
+        }
+        const abort = () => finish(signal.reason)
+        signal.addEventListener('abort', abort, { once: true })
+        voiceRequests.set(id, { resolve: file => finish(null, file), reject: finish })
+        const next = { ...item, state: 'queued', issue: null }
+        update(roomId, id, next)
+        void persist(roomId, next)
+        pump()
+      })
+    },
     cancel(roomId, id) {
       const item = items(roomId).find(file => file.id === id)
-      if (!item || !['queued', 'optimizing', 'uploading'].includes(item.state)) return
+      if (!item || !IN_FLIGHT.includes(item.state)) return
       transfers.get(id)?.abort()
+      voiceRequests.get(id)?.reject(roomMediaError('media_cancelled'))
       const cancelled = { ...item, state: 'cancelled' }
       update(roomId, id, { state: 'cancelled' })
       persist(roomId, cancelled)
@@ -195,14 +244,30 @@ function createAttachments(accountId, changed) {
       pump()
     },
     remove(roomId, id) {
+      const item = items(roomId).find(file => file.id === id)
       transfers.get(id)?.abort()
       forget(roomId, id)
+      voiceRequests.get(id)?.reject(roomMediaError('media_cancelled'))
       // If the server is finishing or unreachable, the short lease still
       // protects any bytes. Its expiry moves them to review, never to deletion.
-      void cancelRoomAttachment(roomId, id, { accountId }).catch(() => {})
+      if (!item?.voice || item.prepared) void cancelRoomAttachment(roomId, id, { accountId }).catch(() => {})
     },
-    consume(roomId, fileIds) {
-      for (const item of items(roomId)) if (fileIds.includes(item.file?.id)) forget(roomId, item.id)
+    recheckVoice(roomId, id) {
+      const item = items(roomId).find(file => file.id === id && file.voice)
+      if (!item) return
+      const next = { ...item, state: 'failed', issue: 'mediaUnavailable', file: null }
+      update(roomId, id, next)
+      void persist(roomId, next)
+    },
+    consume(roomId, fileIds, voiceId) {
+      for (const item of items(roomId)) {
+        if (item.id !== voiceId && !fileIds.includes(item.file?.id)) continue
+        forget(roomId, item.id)
+        if (item.voice) {
+          transfers.get(item.id)?.abort()
+          voiceRequests.get(item.id)?.reject(roomMediaError('mediaUnavailable'))
+        }
+      }
     },
   }
 }

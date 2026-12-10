@@ -2,7 +2,8 @@ export default function RoomQuote({ quote, labels, onJump }) {
   if (!quote) return <div className="room-quote room-quote--unavailable">{labels.originalUnavailable}</div>
 
   const name = quote.alias || quote.display_name
-  const text = quote.text || (quote.kind === 'attachment' ? labels.quotedAttachment : quote.kind === 'sticker' ? labels.quotedSticker : '')
+  const text = quote.text || (quote.kind === 'voice' ? labels.voiceMessage
+    : quote.kind === 'attachment' ? labels.quotedAttachment : quote.kind === 'sticker' ? labels.quotedSticker : '')
   const content = <>
     <span className="room-quote__author">
       <strong>{name}</strong>

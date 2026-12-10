@@ -7,11 +7,82 @@ import ffmpeg from 'ffmpeg-static'
 import ffprobe from '@ffprobe-installer/ffprobe'
 import { inspectMedia } from '../../../news-app/supabase/functions/room-chat-files/handler.mjs'
 import { inspectStillImage } from '../../../news-app/supabase/functions/room-chat-files/imageSanitizer.mjs'
+import { VOICE_DURATION_MS, VOICE_LIMIT, VOICE_OUTPUT_MIME, VOICE_WAVEFORM_BARS } from '../../../news-app/supabase/functions/room-chat-files/voiceFormat.mjs'
 
 export const ROOM_MEDIA_LIMIT = 4 * 1024 * 1024
 const exec = promisify(execFile)
 const fail = (message, status = 415) => Object.assign(new Error(message), { status })
 let active = 0
+
+const VOICE_SAMPLE_RATE = 24_000
+const VOICE_DEMUXERS = {
+  'audio/webm': ['-f', 'matroska'],
+  'audio/ogg': ['-f', 'ogg'],
+  'audio/mp4': ['-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0'],
+}
+
+function voiceWaveform(pcm) {
+  const count = pcm.length / 2
+  const levels = Array.from({ length: VOICE_WAVEFORM_BARS }, (_, index) => {
+    const start = Math.floor(index * count / VOICE_WAVEFORM_BARS)
+    const end = Math.floor((index + 1) * count / VOICE_WAVEFORM_BARS)
+    let energy = 0
+    for (let sample = start; sample < end; sample++) {
+      const value = pcm.readInt16LE(sample * 2) / 32768
+      energy += value * value
+    }
+    return Math.sqrt(energy / Math.max(1, end - start))
+  })
+  const ceiling = Math.max(...levels, 0.03)
+  return levels.map(level => Math.round(100 * Math.sqrt(level / ceiling)))
+}
+
+export async function prepareRoomVoice(bytes, mime) {
+  if (active >= 2) throw fail('Media processing is busy. Please retry.', 429)
+  if (!bytes.length || bytes.length > VOICE_LIMIT) throw fail('Voice messages must be 1 MB or smaller.', 413)
+  const demux = VOICE_DEMUXERS[mime]
+  if (!demux) throw fail('Unsupported voice recording format.')
+  const safe = ['-v', 'error', '-max_alloc', '67108864', '-protocol_whitelist', 'file,pipe']
+  const decode = [...safe, '-nostdin', '-y', '-threads', '1', '-filter_threads', '1', '-err_detect', 'explode', '-xerror']
+  const options = { signal: AbortSignal.timeout(12_000), timeout: 6_000, maxBuffer: 64 * 1024, windowsHide: true }
+  active++
+  let directory
+  try {
+    directory = await mkdtemp(join(tmpdir(), 'icue-room-voice-'))
+    const input = join(directory, 'input'), pcmPath = join(directory, 'speech.pcm'), output = join(directory, 'speech.mp3')
+    await writeFile(input, bytes, { mode: 0o600 })
+    const { stdout } = await exec(ffprobe.path, [...safe, ...demux, '-show_entries',
+      'format=duration:stream=codec_name,codec_type,sample_rate,channels', '-of', 'json', input], options)
+    const { streams, format } = JSON.parse(stdout)
+    const track = streams?.[0]
+    const codecs = mime === 'audio/mp4' ? ['aac', 'opus'] : ['opus']
+    if (streams?.length !== 1 || track.codec_type !== 'audio' || !codecs.includes(track.codec_name)
+      || ![1, 2].includes(track.channels) || !(Number(track.sample_rate) >= 8000 && Number(track.sample_rate) <= 48000)) {
+      throw fail('Use a supported audio-only voice recording.')
+    }
+    // Container durations may be absent in MediaRecorder output or include
+    // codec padding. Bound the decode and check the actual decoded samples.
+    if (Number(format?.duration) > VOICE_DURATION_MS / 1000 + 0.1) throw fail('Voice messages must be 60 seconds or shorter.', 413)
+    await exec(ffmpeg, [...decode, ...demux, '-i', input, '-map', '0:a:0', '-ac', '1', '-ar', String(VOICE_SAMPLE_RATE),
+      '-t', String(VOICE_DURATION_MS / 1000 + 0.1), '-f', 's16le', pcmPath], options)
+    const pcm = await readFile(pcmPath)
+    if (pcm.length > VOICE_SAMPLE_RATE * VOICE_DURATION_MS / 500) throw fail('Voice messages must be 60 seconds or shorter.', 413)
+    if (pcm.length < VOICE_SAMPLE_RATE / 5) throw fail('Record at least a tenth of a second.')
+    const durationMs = Math.round(pcm.length * 500 / VOICE_SAMPLE_RATE)
+    // MP3 provides a single seekable playback format across all three engines.
+    await exec(ffmpeg, [...decode, '-f', 's16le', '-ar', String(VOICE_SAMPLE_RATE), '-ac', '1', '-i', pcmPath,
+      '-c:a', 'libmp3lame', '-b:a', '40k', '-map_metadata', '-1', '-map_chapters', '-1', output], options)
+    const clean = await readFile(output)
+    if (!clean.length || clean.length > VOICE_LIMIT) throw fail('Voice messages must be 1 MB or smaller.', 413)
+    return { bytes: clean, mime: VOICE_OUTPUT_MIME, durationMs, waveform: voiceWaveform(pcm) }
+  } catch (error) {
+    if (error.status) throw error
+    throw Object.assign(fail('The voice recording is incomplete, corrupt or incompatible.'), { cause: error })
+  } finally {
+    try { if (directory) await rm(directory, { recursive: true, force: true }) }
+    finally { active-- }
+  }
+}
 
 // One decode also produces the private preview. The validated source bitstream
 // is kept as-is, so a browser-encoded photograph only goes through one lossy

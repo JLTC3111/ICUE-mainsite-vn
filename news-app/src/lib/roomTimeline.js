@@ -1,4 +1,5 @@
 import { roomDocumentHasContent, roomDocumentText } from './roomDocument.js'
+import { VOICE_DURATION_MS, VOICE_OUTPUT_MIME, VOICE_WAVEFORM_BARS } from '../../supabase/functions/room-chat-files/voiceFormat.mjs'
 
 export const ROOM_REACTIONS = {
   thumbs_up: '👍',
@@ -8,6 +9,10 @@ export const ROOM_REACTIONS = {
   eyes: '👀',
 }
 
+export const isRoomVoiceFile = file => file?.mime === VOICE_OUTPUT_MIME
+  && file.voice_duration_ms >= 100 && file.voice_duration_ms <= VOICE_DURATION_MS
+  && file.voice_waveform?.length === VOICE_WAVEFORM_BARS
+
 export function quoteFromRoomMessage(message) {
   if (!message || message.deleted_at) return null
   return {
@@ -16,7 +21,8 @@ export function quoteFromRoomMessage(message) {
     alias: message.alias,
     full_name: message.full_name,
     text: roomDocumentText(message.document).replace(/\s+/g, ' ').trim().slice(0, 160),
-    kind: message.files?.length ? 'attachment' : roomDocumentHasContent(message.document) ? 'sticker' : null,
+    kind: message.files?.some(isRoomVoiceFile) ? 'voice'
+      : message.files?.length ? 'attachment' : roomDocumentHasContent(message.document) ? 'sticker' : null,
   }
 }
 

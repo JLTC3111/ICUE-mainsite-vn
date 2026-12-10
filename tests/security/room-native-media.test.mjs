@@ -8,8 +8,9 @@ import { promisify } from 'node:util'
 import { createHash } from 'node:crypto'
 import ffmpeg from 'ffmpeg-static'
 import ffprobe from '@ffprobe-installer/ffprobe'
-import { sanitizeRoomMedia, ROOM_MEDIA_LIMIT } from '../../netlify/functions/lib/room-media.mjs'
+import { prepareRoomVoice, sanitizeRoomMedia, ROOM_MEDIA_LIMIT } from '../../netlify/functions/lib/room-media.mjs'
 import { createRoomFilesHandler } from '../../news-app/supabase/functions/room-chat-files/handler.mjs'
+import { VOICE_LIMIT, VOICE_WAVEFORM_BARS } from '../../news-app/supabase/functions/room-chat-files/voiceFormat.mjs'
 
 const exec = promisify(execFile), secret = 'PRIVATE_LOCATION_AND_COMMENT'
 const media = new Map()
@@ -95,6 +96,49 @@ test('MP4 with AAC audio is fully decoded and rewritten with both media tracks',
  await writeFile(output, result.bytes)
  const { stdout } = await exec(ffprobe.path, ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'json', output])
  assert.deepEqual(JSON.parse(stdout).streams.map(stream => stream.codec_name), ['h264', 'aac'])
+})
+
+async function voiceFixture(name, codec, duration) {
+ const output = join(directory, name)
+ await exec(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+  '-t', String(duration), '-c:a', codec, '-b:a', '40k', '-metadata', `comment=${secret}`, output])
+ return readFile(output)
+}
+
+test('Opus and AAC recordings share one metadata-free, seekable mono playback format', async () => {
+ for (const [filename, codec, mime] of [
+  ['voice.webm', 'libopus', 'audio/webm'], ['voice.ogg', 'libopus', 'audio/ogg'], ['voice.m4a', 'aac', 'audio/mp4'],
+ ]) {
+  const source = await voiceFixture(filename, codec, 1.7)
+  assert.ok(source.includes(Buffer.from(secret)))
+  const result = await prepareRoomVoice(source, mime)
+  assert.equal(result.mime, 'audio/mpeg')
+  assert.ok(Math.abs(result.durationMs - 1700) < 65)
+  assert.equal(result.waveform.length, VOICE_WAVEFORM_BARS)
+  assert.ok(result.waveform.every(level => Number.isInteger(level) && level >= 0 && level <= 100))
+  assert.ok(result.waveform.some(level => level > 0))
+  assert.ok(!result.bytes.includes(Buffer.from(secret)))
+  const output = join(directory, 'voice-output.mp3')
+  await writeFile(output, result.bytes)
+  const { stdout } = await exec(ffprobe.path, ['-v', 'error', '-show_entries',
+   'stream=codec_name,channels,bit_rate:format=duration', '-of', 'json', output])
+  const { streams, format } = JSON.parse(stdout)
+  assert.deepEqual(streams, [{ codec_name: 'mp3', channels: 1, bit_rate: '40000' }])
+  assert.ok(Math.abs(Number(format.duration) * 1000 - result.durationMs) < 100)
+ }
+})
+
+test('trusted voice verifier bounds bytes and duration and rejects invalid or video input', async () => {
+ await assert.rejects(prepareRoomVoice(new Uint8Array(VOICE_LIMIT + 1), 'audio/webm'), { status: 413 })
+ const sixty = await voiceFixture('sixty.ogg', 'libopus', 60)
+ const result = await prepareRoomVoice(sixty, 'audio/ogg')
+ assert.equal(result.durationMs, 60000)
+ assert.ok(result.bytes.length >= 299000 && result.bytes.length <= 302000)
+ const long = await voiceFixture('long.ogg', 'libopus', 60.5)
+ await assert.rejects(prepareRoomVoice(long, 'audio/ogg'), { status: 413 })
+ await assert.rejects(prepareRoomVoice(await voiceFixture('wrong-codec.ogg', 'libvorbis', 1), 'audio/ogg'), { status: 415 })
+ await assert.rejects(prepareRoomVoice(Buffer.from('not audio'), 'audio/ogg'), { status: 415 })
+ await assert.rejects(prepareRoomVoice(media.get('video/mp4'), 'audio/mp4'), { status: 415 })
 })
 
 test('native sanitizer rejects animated still formats, wrong codecs, oversize files and clips over 30 seconds', async () => {

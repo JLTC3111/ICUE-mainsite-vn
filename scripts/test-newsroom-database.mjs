@@ -59,6 +59,25 @@ try {
               from icue_rooms.messages where user_id = '00000000-0000-4000-8000-000000000096';
           `)
         }
+        if (name.includes('room_chat_voice_messages')) {
+          sql(database, `
+            insert into icue_rooms.media_uploads(id,room_id,user_id,client_id,name,mime,mode,size,sha256,received,state)
+              select '00000000-0000-4000-8000-000000000094',room_id,user_id,gen_random_uuid(),
+                'managed.png','image/png','original',51,repeat('b',64),51,'attached'
+              from icue_rooms.messages where user_id='00000000-0000-4000-8000-000000000096';
+            insert into icue_rooms.files(id,room_id,user_id,client_id,message_id,name,mime,size,sha256,path,state,media_managed)
+              select u.id,u.room_id,u.user_id,u.id,m.id,u.name,u.mime,u.size,u.sha256,u.room_id::text || '/' || u.id::text || '.png','ready',true
+              from icue_rooms.media_uploads u join icue_rooms.messages m using (room_id,user_id)
+              where u.id='00000000-0000-4000-8000-000000000094';
+            insert into storage.objects(bucket_id,name,metadata,version)
+              select 'room-chat',path,jsonb_build_object('size',size),gen_random_uuid()::text
+              from icue_rooms.files where id='00000000-0000-4000-8000-000000000094';
+            insert into icue_rooms.media_objects(object_key,object_id,object_version,upload_id,room_id,variant,phase,size,sha256,mime)
+              select f.path,s.id,s.version,f.id,f.room_id,'file','referenced',f.size,f.sha256,f.mime
+              from icue_rooms.files f join storage.objects s on s.bucket_id='room-chat' and s.name=f.path
+              where f.id='00000000-0000-4000-8000-000000000094';
+          `)
+        }
         sql(database, file(`migrations/${name}`))
       }
       sql(database, `do $$ begin assert (select full_name is null and display_name='Author' from public.profiles where id='00000000-0000-4000-8000-000000000099'), 'legacy email fallback was not repaired'; end $$;`)
@@ -73,7 +92,20 @@ try {
           assert s->'messages'->0->'files'->0->>'name' = 'legacy.png';
           f := public.room_chat_file_download((s->'state'->>'room_id')::uuid, '00000000-0000-4000-8000-000000000095');
           assert f->>'sha256' = repeat('a',64) and not (f ? 'managed');
+          f := public.room_chat_file_download((s->'state'->>'room_id')::uuid, '00000000-0000-4000-8000-000000000094');
+          assert f->>'sha256' = repeat('b',64) and (f->>'managed')::boolean and f->>'mime' = 'image/png';
+          assert exists (select 1 from jsonb_array_elements(s->'messages'->0->'files') as file
+            where file->>'name' = 'managed.png' and not (file ? 'voice_waveform'));
         end $$;
+        reset role;
+        -- Remove the upgrade-only fixture from the disposable catalog before
+        -- running suites that count the full fixture Storage table.
+        delete from storage.objects where id = (
+          select object_id from icue_rooms.media_objects where upload_id='00000000-0000-4000-8000-000000000094'
+        );
+        delete from icue_rooms.files where id='00000000-0000-4000-8000-000000000094';
+        delete from icue_rooms.media_objects where upload_id='00000000-0000-4000-8000-000000000094';
+        delete from icue_rooms.media_uploads where id='00000000-0000-4000-8000-000000000094';
       `)
     }
     // SQL Editor users can reapply this migration after running schema.sql or

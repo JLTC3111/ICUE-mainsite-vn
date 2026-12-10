@@ -2,10 +2,11 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Check, CheckCheck, Download, FileImage, Film, Reply, SmilePlus, X } from 'lucide-react'
 import { normalizeRoomDocument, roomDocumentHasContent, ROOM_STICKERS, ROOM_TEXT_COLOR_NAMES } from '../lib/roomDocument'
 import { downloadRoomFile, roomChatRpc } from '../lib/roomChat'
-import { ROOM_REACTIONS } from '../lib/roomTimeline'
+import { isRoomVoiceFile, ROOM_REACTIONS } from '../lib/roomTimeline'
 import RoomComposer from './RoomComposer'
 import RoomQuote from './RoomQuote'
 import { RoomLightbox, RoomThumbnail } from './RoomMedia'
+import RoomVoicePlayer from './RoomVoicePlayer'
 import { formatRoomFileSize } from '../lib/roomImageOptimization'
 
 const EDIT_WINDOW = 48 * 60 * 60 * 1000
@@ -58,7 +59,7 @@ export function RoomDocument({ document, labels }) {
   return <RoomBlocks blocks={safe.content} labels={labels} />
 }
 
-export default function RoomMessage({ message, roomId, userId, locale, labels, archived = false, allowReactions = false, onUpdated, onReply, onJump, onRefresh, direct, receipt }) {
+export default function RoomMessage({ message, roomId, userId, locale, labels, archived = false, allowReactions = false, onUpdated, onReply, onJump, onRefresh, direct, receipt, voicePlayback, onMediaDenied }) {
   const [busy, setBusy] = useState(null), [error, setError] = useState(false), [editing, setEditing] = useState(false), [editDraft, setEditDraft] = useState(null), [confirm, setConfirm] = useState(null)
   const [pickerOpen, setPickerOpen] = useState(false), [reacting, setReacting] = useState(false)
   const [lightbox, setLightbox] = useState(null)
@@ -90,6 +91,7 @@ export default function RoomMessage({ message, roomId, userId, locale, labels, a
   const canEdit = own && !deleted && !archived && age < EDIT_WINDOW && roomDocumentHasContent(message.document)
   const canDelete = own && !deleted && !archived && age < DELETE_WINDOW
   const canReact = allowReactions && !deleted && !archived
+  const voiceReplyOnly = direct && !message.files?.some(isRoomVoiceFile)
   const reactions = deleted || !allowReactions ? [] : (message.reactions || []).filter(reaction => Object.hasOwn(ROOM_REACTIONS, reaction.emoji))
   const reactionLabel = emoji => labels[`reaction_${emoji}`]
   function closePicker() {
@@ -165,11 +167,14 @@ export default function RoomMessage({ message, roomId, userId, locale, labels, a
             {' '}<button type="button" onClick={() => change('delete_file', { p_file: file.id })} disabled={Boolean(busy)}>{labels.deleteFile}</button>
             {' '}<button type="button" onClick={() => setConfirm(null)} disabled={Boolean(busy)}>{labels.cancel}</button></p>
           : <>
-            <button className="room-message__download" type="button" onClick={() => download(file)} disabled={Boolean(busy)}
+            {isRoomVoiceFile(file) && voicePlayback ? <RoomVoicePlayer playback={voicePlayback}
+              voice={{ durationMs: file.voice_duration_ms, waveform: file.voice_waveform }}
+              roomId={roomId} userId={userId} fileId={file.id} labels={labels} onUnavailable={onMediaDenied} />
+              : <button className="room-message__download" type="button" onClick={() => download(file)} disabled={Boolean(busy)}
               aria-label={`${file.original ? labels.mediaDownloadOriginal : labels.download}: ${file.name}`}>
               {file.mime === 'video/mp4' ? <Film size={20} aria-hidden="true" /> : <FileImage size={20} aria-hidden="true" />}
               <span><strong>{file.name}</strong><small>{formatRoomFileSize(file.size, locale)}</small></span><Download size={16} aria-hidden="true" />
-            </button>
+            </button>}
             {canDelete && <button className="room-message__file-delete" type="button" aria-label={`${labels.deleteFile}: ${file.name}`}
               disabled={Boolean(busy)} onClick={() => setConfirm(file.id)}><X size={14} aria-hidden="true" /></button>}
           </>}
@@ -198,7 +203,7 @@ export default function RoomMessage({ message, roomId, userId, locale, labels, a
     {!editing && confirm !== 'message' && !deleted && !archived && (onReply || canReact || canEdit || canDelete) && <div className="room-message__actions"
       onKeyDown={event => { if (event.key === 'Escape' && pickerOpen) { event.stopPropagation(); closePicker() } }}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setPickerOpen(false) }}>
-      {onReply && <button type="button" onClick={() => onReply(message.id)}><Reply size={15} aria-hidden="true" />{labels.reply}</button>}
+      {onReply && <button type="button" onClick={() => voiceReplyOnly ? onReply(message.id, true) : onReply(message.id)}><Reply size={15} aria-hidden="true" />{voiceReplyOnly ? labels.voiceReply : labels.reply}</button>}
       {canReact && <button ref={pickerButton} type="button" aria-label={labels.addReaction} title={labels.addReaction} aria-expanded={pickerOpen} aria-controls={pickerOpen ? pickerId : undefined} aria-disabled={reacting} onClick={() => { if (!reacting) setPickerOpen(value => !value) }}><SmilePlus size={17} aria-hidden="true" /></button>}
       {canEdit && <button type="button" onClick={() => { setEditDraft(editDocument(message)); setEditing(true); setPickerOpen(false); setError(false) }} disabled={Boolean(busy)}>{labels.edit}</button>}
       {canDelete && <button type="button" onClick={() => { setConfirm('message'); setPickerOpen(false) }} disabled={Boolean(busy)}>{labels.deleteMessage}</button>}

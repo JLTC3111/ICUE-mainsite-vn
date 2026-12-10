@@ -133,9 +133,14 @@ export async function prepareRoomUpload(file, original, signal, optimize = optim
   if (!result.blob.size || result.blob.size > (description.optimize ? PHOTO_BYTES : ROOM_FILE_BYTES)
     || (description.optimize && !['image/webp', 'image/jpeg'].includes(result.mime))) throw roomMediaError('mediaQuality')
   const name = result.mime === description.mime ? file.name : file.name.replace(/\.[^.]+$/, '.webp')
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await result.blob.arrayBuffer()))
+  const hash = await roomUploadDigest(result.blob, signal)
+  return { ...result, name, mode: description.mode, hash }
+}
+
+export async function roomUploadDigest(blob, signal) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))
   signal.throwIfAborted()
-  return { ...result, name, mode: description.mode, hash: Array.from(hash, value => value.toString(16).padStart(2, '0')).join('') }
+  return Array.from(hash, value => value.toString(16).padStart(2, '0')).join('')
 }
 
 export const formatRoomFileSize = (bytes, locale) => new Intl.NumberFormat(locale, {

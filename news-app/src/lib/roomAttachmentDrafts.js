@@ -95,6 +95,46 @@ export const clearAttachmentDrafts = (accountId, roomId) => write(() =>
 // The send envelope is per tab. Keep the client ID across a reload if the
 // request was acknowledged by the server but the tab never saw its response.
 const sendPrefix = accountId => `icue.room.attachment-send:${accountId}:`
+const textPrefix = accountId => `icue.room.text-draft:${accountId}:`
+const pendingText = new Map()
+
+export function readRoomTextDraft(accountId, roomId) {
+  if (!isActiveAccount(accountId)) return null
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(textPrefix(accountId) + roomId))
+    return draft?.document?.type === 'doc' && Array.isArray(draft.document.content) ? draft : null
+  } catch { return null }
+}
+
+export function saveRoomTextDraft(accountId, roomId, draft) {
+  if (!isActiveAccount(accountId)) return
+  const key = textPrefix(accountId) + roomId
+  clearTimeout(pendingText.get(key)?.timer)
+  const writeDraft = () => {
+    pendingText.delete(key)
+    if (!isActiveAccount(accountId)) return
+    try {
+      const { document, sticker, replyToId, replyUnavailable, replyVoiceOnly } = draft
+      if (!sticker && replyToId == null && document.content.length === 1
+        && document.content[0]?.type === 'paragraph' && !document.content[0].content?.length) {
+        sessionStorage.removeItem(key)
+        return
+      }
+      const json = JSON.stringify({ document, sticker, replyToId, replyUnavailable, replyVoiceOnly })
+      if (json.length <= 64_000) sessionStorage.setItem(key, json)
+      else sessionStorage.removeItem(key)
+    } catch { /* Keep the draft in memory when storage is unavailable. */ }
+  }
+  pendingText.set(key, { timer: setTimeout(writeDraft, 250), writeDraft })
+}
+
+export function flushRoomTextDrafts() {
+  for (const { timer, writeDraft } of pendingText.values()) {
+    clearTimeout(timer)
+    writeDraft()
+  }
+}
+
 export function readAttachmentSend(accountId, roomId) {
   if (!isActiveAccount(accountId)) return null
   try { return JSON.parse(sessionStorage.getItem(sendPrefix(accountId) + roomId)) } catch { return null }
@@ -104,11 +144,17 @@ export function saveAttachmentSend(accountId, roomId, draft) {
   try { sessionStorage.setItem(sendPrefix(accountId) + roomId, JSON.stringify(draft)) } catch { /* In-memory retries still work. */ }
 }
 export function clearAttachmentSends(accountId, keepRooms = new Set()) {
+  const text = textPrefix(accountId), send = sendPrefix(accountId)
+  for (const [key, entry] of pendingText) {
+    if (!key.startsWith(text) || keepRooms.has(key.slice(text.length))) continue
+    clearTimeout(entry.timer)
+    pendingText.delete(key)
+  }
   try {
-    const prefix = sendPrefix(accountId)
     for (let index = sessionStorage.length - 1; index >= 0; index--) {
       const key = sessionStorage.key(index)
-      if (key?.startsWith(prefix) && !keepRooms.has(key.slice(prefix.length))) sessionStorage.removeItem(key)
+      const prefix = key?.startsWith(send) ? send : key?.startsWith(text) ? text : null
+      if (prefix && !keepRooms.has(key.slice(prefix.length))) sessionStorage.removeItem(key)
     }
   } catch { /* Storage access is optional. */ }
 }
