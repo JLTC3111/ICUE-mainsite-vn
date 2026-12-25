@@ -222,7 +222,7 @@ export const NEWS_ARCHIVE_ARTICLE_SHELL = [
     "pdf": "/files/photos.zip",
     "images": [
       {
-        "src": "/news/articles/article_3/area_affected.png",
+        "src": "/news/articles/article_3/area_affected.webp",
         "type": "image"
       },
       {
@@ -288,7 +288,7 @@ export const NEWS_ARCHIVE_ARTICLE_SHELL = [
         "type": "image"
       },
       {
-        "src": "/news/articles/article_3/a_thank_you_letter.png",
+        "src": "/news/articles/article_3/a_thank_you_letter.webp",
         "type": "image"
       }
     ]

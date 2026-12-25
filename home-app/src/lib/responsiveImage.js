@@ -49,16 +49,17 @@ export function coverSrcSet(src, intrinsicWidth) {
 /**
  * Full-bleed heroes must not advertise the 480w card variant — browsers will
  * pick it on mid-size screens and the frame looks like a stretched thumbnail.
- * 960w exists for listing covers wider than 960 and for gallery files.
+ * 960w exists for listing covers wider than 960 and for gallery files. The
+ * project collages also have a 1920w file, so most desktops skip the original.
  */
 export function heroSrcSet(src, intrinsicWidth) {
   if (!src) return undefined
   const width = intrinsicWidth || COVER_WIDTHS[src]
   const canUse960 = width > 960 && (
     src.includes('/pastProjects/project_') ||
-    src.startsWith('/pastProjects/covers/') ||
     (COVER_WIDTHS[src] || 0) > 960
   )
+  if (src.startsWith('/pastProjects/covers/')) return srcSetFrom(src, width, [960, 1920])
   return srcSetFrom(src, width, canUse960 ? [960] : [])
 }
 

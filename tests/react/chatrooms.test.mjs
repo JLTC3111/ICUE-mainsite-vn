@@ -227,12 +227,14 @@ test('the account section has no portal link and customers get no alias editor',
 test('an internal account saves a chat alias after confirming, then waits 30 days to change it again', async t => {
   const labels = roomChatCopy('en')
   const confirms = []
-  const nextChange = '2026-12-12T09:00:00Z'
+  // Counted from today: a fixed date would pass, and then this test would fail every build.
+  const changed = new Date().toISOString()
+  const nextChange = new Date(Date.parse(changed) + 30 * 86_400_000).toISOString()
   const f = await fixture(t, {
     confirm: message => { confirms.push(message); return true },
     bootstrap: () => ({ account: { id: firstUser.id, role: 'member', display_name: 'Ada' }, rooms, can_manage: false, alias: { alias: null, changed_at: null, next_change_at: null } }),
     presence: async () => ({ members: [{ id: firstUser.id, display_name: 'Ada', role: 'member', status: 'available' }] }),
-    setAlias: async args => ({ alias: args.p_alias, changed_at: '2026-11-12T09:00:00Z', next_change_at: nextChange }),
+    setAlias: async args => ({ alias: args.p_alias, changed_at: changed, next_change_at: nextChange }),
   })
   const form = () => f.renderer.root.find(node => node.type === 'form' && node.props.className === 'room-chat__alias')
   assert.ok(f.output().includes(labels.aliasHint))

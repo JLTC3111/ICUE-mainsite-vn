@@ -1,3 +1,17 @@
+# A missing script must not get a page: under the year-long rule in _headers, browsers
+# would keep that page in place of the script. Redirects do not get that rule, and
+# files that exist are still served as they are.
+/assets/*                       /missing-file  302
+/newsroom/assets/*              /missing-file  302
+/people/assets/*                /missing-file  302
+/structure/assets/*             /missing-file  302
+/our-work/assets/*              /missing-file  302
+/contact/assets/*               /missing-file  302
+/legal/assets/*                 /missing-file  302
+/faqs/assets/*                  /missing-file  302
+/recruitment/assets/*           /missing-file  302
+/community-activities/assets/*  /missing-file  302
+
 # Public main-site routes use dedicated crawlable HTML shells.
 # /contact and /legal are served by standalone React apps (see below).
 /                     /index.html                              200

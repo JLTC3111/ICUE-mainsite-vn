@@ -51,7 +51,7 @@ test('all nine project collages ship matching responsive images without obsolete
     const homeCard = coverSrcSet(project.cover)
     const hero = heroSrcSet(project.hero, project.heroWidth)
     assert.equal(card, homeCard, 'home cards resolve the same gallery srcset without an explicit width')
-    assert.match(hero, /-960\.webp 960w/)
+    assert.match(hero, /-960\.webp 960w, \S+-1920\.webp 1920w, \S+\.webp 3264w$/)
     assert.doesNotMatch(hero, /480w/)
     if (project.width > 960) {
       assert.match(card, /-480\.webp 480w/)

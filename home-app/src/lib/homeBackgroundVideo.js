@@ -95,6 +95,11 @@ const HomeBackgroundVideoManager = (() => {
   let warmupUsesIdle = false;
   let canPlayHandler = null;
   let metadataHandler = null;
+  // Every clip that ends downloads the next one, so the rotation also rests
+  // while the hero is scrolled out of view.
+  let heroInView = true;
+  let viewObserver = null;
+  const isOutOfSight = () => document.hidden || !heroInView;
 
   const logHomeBg = (...args) => console.log('[HomeBackgroundVideo]', ...args);
 
@@ -120,7 +125,7 @@ const HomeBackgroundVideoManager = (() => {
     const token = lifecycle;
     const run = () => {
       warmupTask = null;
-      if (token === lifecycle && videoEl && !shouldKeepStatic() && !document.hidden) task();
+      if (token === lifecycle && videoEl && !shouldKeepStatic() && !isOutOfSight()) task();
     };
     warmupUsesIdle = typeof window.requestIdleCallback === 'function';
     if (warmupUsesIdle) {
@@ -278,10 +283,10 @@ const HomeBackgroundVideoManager = (() => {
   };
 
   const attemptPlay = (label = 'play') => {
-    if (!videoEl || shouldKeepStatic() || document.hidden) return;
+    if (!videoEl || shouldKeepStatic() || isOutOfSight()) return;
     const el = videoEl;
     const token = lifecycle;
-    const isCurrent = () => token === lifecycle && el === videoEl && !shouldKeepStatic() && !document.hidden;
+    const isCurrent = () => token === lifecycle && el === videoEl && !shouldKeepStatic() && !isOutOfSight();
     const playPromise = el.play();
     if (playPromise?.catch) {
       playPromise.catch(err => {
@@ -372,7 +377,7 @@ const HomeBackgroundVideoManager = (() => {
   };
 
   const handleEnded = () => {
-    if (!videoEl || !videoPlaylist.length || isTransitioning || shouldKeepStatic() || document.hidden) return;
+    if (!videoEl || !videoPlaylist.length || isTransitioning || shouldKeepStatic() || isOutOfSight()) return;
     isTransitioning = true;
     logHomeBg('handleEnded', { currentIndex, nextIndex: (currentIndex + 1) % videoPlaylist.length });
     goToIndex((currentIndex + 1) % videoPlaylist.length);
@@ -380,15 +385,17 @@ const HomeBackgroundVideoManager = (() => {
   };
 
   const handleResize = () => {
-    if (currentIndex === -1 || !videoPlaylist[currentIndex] || shouldKeepStatic() || document.hidden) return;
+    if (currentIndex === -1 || !videoPlaylist[currentIndex] || shouldKeepStatic() || isOutOfSight()) return;
     activateVideo(videoPlaylist[currentIndex]);
   };
 
   const handleVisibilityChange = () => {
     if (!videoEl) return;
-    if (document.hidden) {
+    if (isOutOfSight()) {
       videoEl.pause();
     } else if (!shouldKeepStatic()) {
+      // The pause must not look like a stalled clip to the watchdog.
+      lastProgressTime = Date.now();
       handleResize();
       attemptPlay('visible');
     }
@@ -518,6 +525,15 @@ const HomeBackgroundVideoManager = (() => {
     window.addEventListener('resize', resizeHandler, { passive: true });
     visibilityHandler = handleVisibilityChange;
     document.addEventListener('visibilitychange', visibilityHandler, { passive: true });
+    if (typeof IntersectionObserver === 'function') {
+      viewObserver = new IntersectionObserver((entries) => {
+        const inView = entries[entries.length - 1].isIntersecting;
+        if (inView === heroInView) return;
+        heroInView = inView;
+        handleVisibilityChange();
+      });
+      viewObserver.observe(videoEl);
+    }
     unsubscribeResume = subscribeToPageResume(() => {
       if (!videoEl || shouldKeepStatic()) return;
       handleResize();
@@ -544,6 +560,9 @@ const HomeBackgroundVideoManager = (() => {
   const destroy = () => {
     unsubscribeResume?.();
     unsubscribeResume = null;
+    viewObserver?.disconnect();
+    viewObserver = null;
+    heroInView = true;
     needsMediaRecovery = false;
     if (videoEl && recoveryMetadataHandler) videoEl.removeEventListener('loadedmetadata', recoveryMetadataHandler);
     recoveryMetadataHandler = null;

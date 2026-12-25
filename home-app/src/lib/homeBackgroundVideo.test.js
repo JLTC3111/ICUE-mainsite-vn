@@ -3,7 +3,7 @@ import test from 'node:test';
 
 let fixtureId = 0;
 
-async function createFixture(t, { play, readyState = 2 } = {}) {
+async function createFixture(t, { play, readyState = 2, scrolls = false } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
   t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'warn', () => {});
@@ -58,7 +58,14 @@ async function createFixture(t, { play, readyState = 2 } = {}) {
     const values = new Map();
     return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)) };
   };
-  const globals = { window, document, navigator: {}, localStorage: storage(), sessionStorage: storage() };
+  const views = [];
+  class View {
+    constructor(callback) { this.callback = callback; views.push(this); }
+    observe(element) { this.element = element; }
+    disconnect() { this.element = null; }
+  }
+  const scroll = isIntersecting => views.filter(view => view.element).forEach(view => view.callback([{ isIntersecting }]));
+  const globals = { window, document, navigator: {}, localStorage: storage(), sessionStorage: storage(), ...(scrolls && { IntersectionObserver: View }) };
   const descriptors = Object.fromEntries(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   for (const [key, value] of Object.entries(globals)) {
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -71,7 +78,7 @@ async function createFixture(t, { play, readyState = 2 } = {}) {
       else delete globalThis[key];
     }
   });
-  return { manager, video, document, window, idleTasks, warmupVideos };
+  return { manager, video, document, window, idleTasks, warmupVideos, views, scroll };
 }
 
 test('turning video off cancels queued preloads and resize work', async t => {
@@ -163,4 +170,62 @@ test('reconnect respects the home video toggle and removes its recovery listener
   const { manager, video, window } = await createFixture(t);
   manager.init(); video.dispatchEvent(new Event('stalled')); manager.setEnabled(false);
   const before = video.loads; window.dispatchEvent(new Event('online')); assert.equal(video.loads, before); assert.equal(video.src, '');
+});
+
+test('scrolling past the hero stops the rotation, so no further clip is downloaded', async t => {
+  const { manager, video, idleTasks, warmupVideos, scroll } = await createFixture(t, { scrolls: true });
+  manager.init();
+  const first = video.src;
+  scroll(true);
+  assert.equal(video.playCalls, 1, 'the first report changes nothing');
+  scroll(false);
+  assert.equal(video.paused, true);
+  for (const callback of idleTasks.values()) callback();
+  assert.equal(warmupVideos.length, 0, 'the next clip is not fetched early');
+  video.dispatchEvent(new Event('ended'));
+  video.dispatchEvent(new Event('canplay'));
+  t.mock.timers.tick(60_000);
+  assert.equal(video.src, first);
+  assert.equal(video.playCalls, 1);
+});
+
+test('scrolling back resumes the same clip where it stopped, and the rotation goes on', async t => {
+  const { manager, video, scroll } = await createFixture(t, { scrolls: true });
+  manager.init();
+  const first = video.src, loads = video.loads;
+  video.currentTime = 7;
+  t.mock.timers.tick(1000);
+  scroll(false);
+  t.mock.timers.tick(60_000);
+  scroll(true);
+  assert.equal(video.paused, false);
+  t.mock.timers.tick(1000);
+  assert.deepEqual([video.src, video.currentTime, video.loads], [first, 7, loads], 'a long pause is not a stalled clip');
+  video.dispatchEvent(new Event('ended'));
+  assert.notEqual(video.src, first);
+});
+
+test('a hidden tab keeps the clip paused even when the hero is in view', async t => {
+  const { manager, video, document, scroll } = await createFixture(t, { scrolls: true });
+  manager.init();
+  scroll(false);
+  document.hidden = true;
+  scroll(true);
+  assert.equal(video.paused, true);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(video.paused, false);
+});
+
+test('turning video off and on again while scrolled away starts with a fresh view check', async t => {
+  const { manager, video, views, scroll } = await createFixture(t, { scrolls: true });
+  manager.init();
+  scroll(false);
+  manager.setEnabled(false);
+  assert.ok(views.every(view => view.element === null), 'no observer is left behind');
+  manager.setEnabled(true);
+  assert.equal(video.paused, false, 'starts the way a new visit does');
+  assert.equal(views.filter(view => view.element).length, 1);
+  scroll(false);
+  assert.equal(video.paused, true);
 });

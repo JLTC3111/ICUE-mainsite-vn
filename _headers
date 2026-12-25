@@ -2,3 +2,70 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: SAMEORIGIN
+
+# Browsers keep these files instead of asking Netlify about each one on every visit.
+# Give each file only one Cache-Control rule: Netlify joins the values of all matching rules.
+
+# Script and style names change with their contents. The /missing-file rules in
+# _redirects must cover the same folders.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/newsroom/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/people/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/structure/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/our-work/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/contact/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/legal/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/faqs/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/recruitment/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/community-activities/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# These names stay the same, so give a replacement a new name, or returning
+# visitors can see the old file for up to 30 days.
+/fonts/*
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=604800
+/bgVideos/*
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=604800
+/models/*
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=604800
+/public/music/*
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=604800
+/flags/*
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=604800
+/logoIcons/*
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=604800
+
+# Photos: up to 7 days. Documents under /files/ are still checked on every visit.
+/news/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/pastProjects/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/aboutUs/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/work/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/certs/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/public/profilePhotos/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/newsroom/profilePhotos/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/people/profilePhotos/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/structure/profilePhotos/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/our-work/work/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/recruitment/media/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/community-activities/media/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
