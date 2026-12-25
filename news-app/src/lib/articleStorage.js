@@ -1,4 +1,5 @@
 import { supabase, STORAGE_BUCKETS } from './supabase'
+import { articleImagePaths } from './articleImages'
 
 // Only our own bucket URLs identify deletable files. External cover URLs never
 // authorize deletion of a similarly named object in the newsroom bucket.
@@ -27,7 +28,7 @@ export async function cleanupArticleStorage() {
     .filter(row => articleStoragePath(row.source_url) === row.path)
     .map(row => row.path)
   if (!paths.length) return
-  const { data: removed, error: removeError } = await supabase.storage.from(STORAGE_BUCKETS.media).remove(paths)
+  const { data: removed, error: removeError } = await supabase.storage.from(STORAGE_BUCKETS.media).remove(paths.flatMap(articleImagePaths))
   if (removeError) throw removeError
   // RLS can silently filter a remove request. Acknowledge only confirmed files;
   // the service worker also handles objects already gone after a lost response.

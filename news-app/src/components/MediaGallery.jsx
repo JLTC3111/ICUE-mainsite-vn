@@ -1,3 +1,4 @@
+import { articleImageProps } from '../lib/articleImages'
 import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react'
 import { ChevronLeft, ChevronRight, Maximize2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -93,7 +94,6 @@ export default function MediaGallery({ images = [], videos = [], lensEnabled = f
                 thumbnailSrc={v.poster_url || undefined}
                 thumbnailAlt={v.info || t('article.playVideo')}
                 nativeVideo
-                posterlessPlaceholder={isCompact}
               />
               {v.info && <p className="media-gallery__video-info">{v.info}</p>}
             </div>
@@ -120,7 +120,7 @@ export default function MediaGallery({ images = [], videos = [], lensEnabled = f
                 onClick={() => open(i)}
                 aria-label={t('article.viewImage', { n: i + 1 })}
               >
-                <img src={img.url} alt="" loading="lazy" decoding="async" onLoad={(event) => handleImageLoad(img.id, event)} />
+                <img {...articleImageProps(img.url, '(max-width: 899px) 94vw, 640px')} alt="" loading="lazy" decoding="async" onLoad={(event) => handleImageLoad(img.id, event)} />
                 <span className="media-gallery__zoom" aria-hidden>
                   <Maximize2 size={15} strokeWidth={2} />
                 </span>
@@ -155,7 +155,7 @@ export default function MediaGallery({ images = [], videos = [], lensEnabled = f
                 lensSize={100}
                 disabled={!lensEnabled}
               >
-                <img src={img.url} alt="" loading="lazy" decoding="async" onLoad={(event) => handleImageLoad(img.id, event)} />
+                <img {...articleImageProps(img.url, '(max-width: 899px) 94vw, 640px')} alt="" loading="lazy" decoding="async" onLoad={(event) => handleImageLoad(img.id, event)} />
               </Lens>
               {!lensEnabled && (
                 <span className="media-gallery__zoom" aria-hidden>
@@ -230,6 +230,7 @@ export default function MediaGallery({ images = [], videos = [], lensEnabled = f
                       className="lightbox__img"
                       src={img.url}
                       alt=""
+                      loading="lazy"
                       decoding="async"
                       onClick={(e) => e.stopPropagation()}
                     />

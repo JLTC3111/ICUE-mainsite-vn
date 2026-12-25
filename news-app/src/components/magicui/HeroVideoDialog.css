@@ -76,10 +76,6 @@
   outline-offset: -1px;
 }
 
-video.hero-video-dialog__thumb {
-  background: #000;
-  pointer-events: none;
-}
 
 .hero-video-dialog__trigger:hover .hero-video-dialog__thumb,
 .hero-video-dialog__trigger:focus-visible .hero-video-dialog__thumb {

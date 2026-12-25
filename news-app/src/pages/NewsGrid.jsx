@@ -1,3 +1,4 @@
+import { articleCardUrl, articleImageProps } from '../lib/articleImages'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -227,7 +228,7 @@ function LeadStory({ card, locale, t, query }) {
           aria-label={card.title || undefined}
         >
           <div className="news-lead__media">
-            <img src={card.cover} alt="" decoding="async" fetchPriority="high" />
+            <img {...articleImageProps(card.cover, '(max-width: 899px) 100vw, 640px')} alt="" decoding="async" fetchPriority="high" />
           </div>
         </Link>
       )}
@@ -272,7 +273,7 @@ function StoryCard({ card, locale, t, query }) {
             aria-label={card.title || undefined}
           >
             <div className="news-card__media">
-              <img src={card.cover} alt="" loading="lazy" decoding="async" />
+              <img src={articleCardUrl(card.cover)} alt="" loading="lazy" decoding="async" />
             </div>
           </Link>
         )}
@@ -304,7 +305,7 @@ function StoryRow({ card, locale, t, query }) {
       >
         {card.cover && (
           <div className="news-row__thumb">
-            <img src={card.cover} alt="" loading="lazy" decoding="async" />
+            <img src={articleCardUrl(card.cover)} alt="" loading="lazy" decoding="async" />
           </div>
         )}
         <div className="news-row__copy">

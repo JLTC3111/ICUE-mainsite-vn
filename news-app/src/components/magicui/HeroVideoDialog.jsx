@@ -33,7 +33,6 @@ export default function HeroVideoDialog({
   thumbnailSrc,
   thumbnailAlt = 'Video thumbnail',
   nativeVideo = false,
-  posterlessPlaceholder = false,
   className,
 }) {
   const { t } = useTranslation()
@@ -206,24 +205,14 @@ export default function HeroVideoDialog({
         aria-label={t('article.playVideo')}
         onClick={openDialog}
       >
-        {nativeVideo && !thumbnailSrc && posterlessPlaceholder ? (
+        {/* Never put the video itself here: browsers download it before play. */}
+        {nativeVideo && !thumbnailSrc ? (
           <span
             className="hero-video-dialog__thumb hero-video-dialog__thumb--fallback"
             aria-hidden="true"
           >
             <Film className="hero-video-dialog__fallback-icon" size={64} strokeWidth={1.35} />
           </span>
-        ) : nativeVideo && !thumbnailSrc ? (
-          <video
-            src={videoSrc}
-            className="hero-video-dialog__thumb"
-            muted
-            playsInline
-            preload="metadata"
-            tabIndex={-1}
-            aria-hidden="true"
-            onLoadedMetadata={readNativeAspectRatio}
-          />
         ) : (
           <img
             src={thumbnailSrc}

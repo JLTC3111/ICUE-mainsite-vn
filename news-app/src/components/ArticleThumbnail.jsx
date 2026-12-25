@@ -1,3 +1,4 @@
+import { articleCardUrl } from '../lib/articleImages'
 import BentoCardComparison from './BentoCardComparison'
 import { resolveArticleCoverComparison } from '../lib/mediaComparison'
 import './ArticleThumbnail.css'
@@ -22,7 +23,7 @@ export default function ArticleThumbnail({ article, comparison, className = '' }
   return (
     <div className={`article-thumb ${className}`.trim()}>
       {url ? (
-        <img src={url} alt="" loading="lazy" decoding="async" />
+        <img src={articleCardUrl(url)} alt="" loading="lazy" decoding="async" />
       ) : (
         <span className="article-thumb__placeholder">ICUE</span>
       )}

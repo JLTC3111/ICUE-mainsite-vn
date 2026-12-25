@@ -1,3 +1,4 @@
+import { articleImageProps } from '../lib/articleImages'
 import { useResumeRevision } from '../../../shared/resilience/usePageResume.js'
 import { RecoveryNotice } from '../../../shared/resilience/RecoveryBoundary.jsx'
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react'
@@ -522,7 +523,7 @@ export default function ArticleDetail() {
             lensSize={110}
             disabled={!lensEnabled}
           >
-            <img src={article.cover_image_url} alt="" decoding="async" />
+            <img {...articleImageProps(article.cover_image_url, '(max-width: 1100px) 100vw, 1100px')} alt="" decoding="async" />
           </Lens>
           {displayCoverInfo && (
             <figcaption className="article-detail__cover-info">{displayCoverInfo}</figcaption>

@@ -1,3 +1,4 @@
+import { articleCardUrl } from '../lib/articleImages'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { beforeClipPath, normalizeSplitPercent } from '../lib/mediaComparison'
 import { NEWSROOM_COMPACT_QUERY } from '../lib/newsroom'
@@ -80,7 +81,7 @@ export default function BentoCardComparison({
       aria-hidden="true"
     >
       <img
-        src={after.url}
+        src={articleCardUrl(after.url)}
         alt=""
         className="bento-card-comparison__img"
         loading="lazy"
@@ -92,7 +93,7 @@ export default function BentoCardComparison({
         onTransitionEnd={handleTransitionEnd}
       >
         <img
-          src={before.url}
+          src={articleCardUrl(before.url)}
           alt=""
           className="bento-card-comparison__img"
           loading="lazy"

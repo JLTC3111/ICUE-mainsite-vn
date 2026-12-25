@@ -1,3 +1,4 @@
+import { articleCardUrl } from '../lib/articleImages'
 import BentoCardComparison from './BentoCardComparison'
 import { PLACEHOLDER_COVER } from '../lib/bentoArticles'
 
@@ -14,7 +15,7 @@ export default function BentoCardBackground({ item }) {
 
   if (item.img && item.img !== PLACEHOLDER_COVER) {
     return (
-      <img src={item.img} alt="" className="bento-card__img" loading="lazy" decoding="async" />
+      <img src={articleCardUrl(item.img)} alt="" className="bento-card__img" loading="lazy" decoding="async" />
     )
   }
 

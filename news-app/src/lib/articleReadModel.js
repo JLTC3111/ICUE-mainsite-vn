@@ -70,6 +70,11 @@ function stripColumn(select, column) {
     .replace(new RegExp(`\\b${column}\\s*,`, 'g'), '')
 }
 
+// content_json is the editor's own copy of the body. Readers never use it.
+export function withoutEditorColumns(select) {
+  return stripColumn(select, 'content_json')
+}
+
 export function isMissingMediaComparison(error) {
   const missing = getMissingColumn(error)
   return missing === 'media_comparison' || missing === 'cover_comparison'

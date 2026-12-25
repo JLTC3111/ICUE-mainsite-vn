@@ -143,7 +143,7 @@ function MediaUploader({ items, onChange }) {
                       <VideoMediaIcon size={30} />
                     </span>
                   ) : (
-                    <video src={m.url} muted playsInline preload="metadata" />
+                    <video src={m.url} muted playsInline preload={m.isNew ? 'metadata' : 'none'} />
                   )}
                   <span className="media-thumb__play" aria-hidden>
                     <Play size={18} strokeWidth={2} fill="currentColor" />

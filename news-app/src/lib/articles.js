@@ -3,6 +3,7 @@ import { fileExt, readMinutes, uniqueSlug } from './helpers'
 import { sanitizeArticleHtml, sanitizePlainText } from '@icue/text/sanitizeArticleHtml'
 import { sanitizeSourcesForSave } from './articleSources'
 import { articleStoragePath, cleanupArticleStorage } from './articleStorage'
+import { articleCardUrl, prepareArticleImage } from './articleImages'
 import {
   resolveCoverComparisonForSave,
   enrichCoverComparisonForSave,
@@ -10,6 +11,7 @@ import {
 import {
   normalizeArticle,
   runArticleSelect,
+  withoutEditorColumns,
 } from './articleReadModel'
 
 // Upload a single File to a public bucket under the user's folder. Returns
@@ -63,7 +65,7 @@ export async function fetchMyArticles(userId, { includeAll = false, signal } = {
 
 export async function fetchArticleBySlug(slug, { signal } = {}) {
   const data = await runArticleSelect((select) =>
-    supabase.from('articles').select(select).eq('slug', slug).maybeSingle().abortSignal(signal),
+    supabase.from('articles').select(withoutEditorColumns(select)).eq('slug', slug).maybeSingle().abortSignal(signal),
   )
   return normalizeArticle(data)
 }
@@ -84,17 +86,26 @@ export function createArticleSaveSession() {
 async function uploadArticleFile(session, userId, file, subdir = 'media') {
   let saved = session.uploads.get(file)
   if (!saved) {
-    saved = { path: `${userId}/${subdir}/${crypto.randomUUID()}.${fileExt(file.name)}` }
+    const image = await prepareArticleImage(file)
+    const name = `${userId}/${subdir}/${crypto.randomUUID()}`
+    saved = { path: image ? `${name}.full.${image.ext}` : `${name}.${fileExt(file.name)}`, image }
     session.uploads.set(file, saved)
   }
   if (!saved.url) {
     const bucket = supabase.storage.from(STORAGE_BUCKETS.media)
-    const { error } = await bucket.upload(saved.path, file, {
-      cacheControl: '31536000',
-      upsert: true,
-      contentType: file.type || undefined,
-    })
-    if (error) throw error
+    // The small copy goes first: a saved full-size URL promises it exists.
+    const copies = saved.image
+      ? [[articleCardUrl(saved.path), saved.image.card], [saved.path, saved.image.full]]
+      : [[saved.path, file]]
+    for (const [path, body] of copies) {
+      const { error } = await bucket.upload(path, body, {
+        cacheControl: '31536000',
+        upsert: true,
+        contentType: body.type || undefined,
+      })
+      if (error) throw error
+    }
+    saved.image = null
     saved.url = bucket.getPublicUrl(saved.path).data.publicUrl
   }
   return saved

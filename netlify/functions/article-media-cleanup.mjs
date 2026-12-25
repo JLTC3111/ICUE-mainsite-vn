@@ -1,4 +1,5 @@
 import { withDeadline } from '../../shared/resilience/requests.js'
+import { articleImagePaths } from '../../news-app/src/lib/articleImages.js'
 
 // Scheduled functions cannot be invoked through their public URL.
 export const config = { schedule: '*/15 * * * *' }
@@ -26,7 +27,7 @@ export default async function cleanup() {
     }
     if (paths.length) {
       const response = await fetch(`${base}/storage/v1/object/article-media`, {
-        method: 'DELETE', headers, body: JSON.stringify({ prefixes: paths }), signal,
+        method: 'DELETE', headers, body: JSON.stringify({ prefixes: paths.flatMap(articleImagePaths) }), signal,
       })
       if (!response.ok) throw new Error(`Article storage removal failed (${response.status})`)
       // Service-role removal is authoritative, including objects already gone
