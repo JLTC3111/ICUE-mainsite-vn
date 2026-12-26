@@ -68,7 +68,7 @@ export default function NewsletterConsent() {
         headers: {
           Accept: 'application/json',
           apikey: config.anonKey,
-          Authorization: `Bearer ${config.anonKey}`,
+          ...(config.anonKey.startsWith('sb_') ? {} : { Authorization: `Bearer ${config.anonKey}` }),
         },
         referrerPolicy: 'no-referrer',
         signal,

@@ -1,5 +1,6 @@
 import { withDeadline } from '../../shared/resilience/requests.js'
 import { articleImagePaths } from '../../news-app/src/lib/articleImages.js'
+import { keyHeaders } from '../../news-app/supabase/functions/_shared/supabase-keys.mjs'
 
 // Scheduled functions cannot be invoked through their public URL.
 export const config = { schedule: '*/15 * * * *' }
@@ -9,7 +10,7 @@ export default async function cleanup() {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
   if (!url || !key) throw new Error('Article cleanup requires Functions-only Supabase service credentials')
   const base = new URL(url).origin
-  const headers = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }
+  const headers = { ...keyHeaders(key), 'Content-Type': 'application/json' }
   const request = (endpoint, body, signal) => fetch(`${base}${endpoint}`, {
     method: 'POST', headers, body: JSON.stringify(body), signal,
   })

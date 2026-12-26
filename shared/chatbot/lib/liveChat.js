@@ -1,6 +1,6 @@
 import { createRetryableLoader, withDeadline } from '../../resilience/requests.js'
 import { accountToken, cachedAccountToken, getAccountSnapshot, subscribeAccount } from '../../customer-account/account.js'
-import { validateChatFile, uploadChatFile, downloadChatFile } from './liveChatFiles.js'
+import { bearer, validateChatFile, uploadChatFile, downloadChatFile } from './liveChatFiles.js'
 
 const STORAGE_KEY = 'icue:live-chat:v1'
 const tokenPattern = /^[a-f0-9]{64}$/
@@ -28,7 +28,7 @@ export const getLiveChatConfig = () => loadConfig()
 async function requestChatRpc({ url, anonKey }, name, args, { signal, keepalive, accessToken }) {
   const response = await fetch(`${url.replace(/\/$/, '')}/rest/v1/rpc/support_chat_${name}`, {
     method: 'POST', credentials: 'omit', cache: 'no-store', signal, keepalive,
-    headers: { 'Content-Type': 'application/json', apikey: anonKey, Authorization: `Bearer ${accessToken || anonKey}` },
+    headers: { 'Content-Type': 'application/json', apikey: anonKey, ...bearer(accessToken, anonKey) },
     body: JSON.stringify(args),
   })
   const data = await response.json().catch(() => null)

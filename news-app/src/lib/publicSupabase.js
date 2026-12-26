@@ -30,7 +30,7 @@ export async function publicSelect(table, query, { signal } = {}) {
         headers: {
           Accept: 'application/json',
           apikey: config.anonKey,
-          Authorization: `Bearer ${config.anonKey}`,
+          ...(config.anonKey.startsWith('sb_') ? {} : { Authorization: `Bearer ${config.anonKey}` }),
         },
       })
       const payload = await response.json().catch(() => null)

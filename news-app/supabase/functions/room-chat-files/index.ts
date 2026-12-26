@@ -2,11 +2,13 @@ import { createClient } from 'npm:@supabase/supabase-js@2.108.2'
 import * as magick from 'npm:@imagemagick/magick-wasm@0.0.46'
 import { createRoomFilesHandler } from './handler.mjs'
 import { createMagickImageSanitizer } from './imageSanitizer.mjs'
+import { publishableKey, secretKey } from '../_shared/supabase-keys.mjs'
 
 await magick.initializeImageMagick(await Deno.readFile(new URL(import.meta.resolve('npm:@imagemagick/magick-wasm@0.0.46/magick.wasm'))))
-const url = Deno.env.get('SUPABASE_URL')!
-const key = Deno.env.get('SUPABASE_ANON_KEY')!
-const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
+const env = (name: string) => Deno.env.get(name)
+const url = env('SUPABASE_URL')!
+const key = publishableKey(env)!
+const admin = createClient(url, secretKey(env)!, {
  auth: { persistSession: false, autoRefreshToken: false },
  global: { fetch: (resource, init) => fetch(resource, {
   ...init, signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(init?.signal ? [init.signal] : [])]),

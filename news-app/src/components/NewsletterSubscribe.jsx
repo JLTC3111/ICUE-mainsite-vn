@@ -26,7 +26,7 @@ export default function NewsletterSubscribe() {
         headers: {
           'Content-Type': 'application/json',
           apikey: config.anonKey,
-          Authorization: `Bearer ${config.anonKey}`,
+          ...(config.anonKey.startsWith('sb_') ? {} : { Authorization: `Bearer ${config.anonKey}` }),
         },
         body: JSON.stringify({
           email: String(values.get('email') || '').trim(),

@@ -63,7 +63,8 @@ exports.handler = async (event) => {
         method: 'POST',
         headers: {
           apikey: key,
-          Authorization: `Bearer ${key}`,
+          // New keys (sb_...) are not JWTs, so they go in apikey only.
+          ...(key.startsWith('sb_') ? {} : { Authorization: `Bearer ${key}` }),
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ email }),

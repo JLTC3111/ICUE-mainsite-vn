@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { keyHeaders } from '../../news-app/supabase/functions/_shared/supabase-keys.mjs'
 
 const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
 const reply = (status, body) => new Response(JSON.stringify(body), { status, headers })
@@ -44,7 +45,7 @@ export default async function handler(request) {
   try {
     const response = await fetch(endpoint, {
       method, signal: controller.signal,
-      headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Prefer: 'return=representation' },
+      headers: { ...keyHeaders(key), 'Content-Type': 'application/json', Prefer: 'return=representation' },
       ...(body ? { body: JSON.stringify(body) } : {}),
     })
     const rows = await response.json()

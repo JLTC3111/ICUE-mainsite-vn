@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.108.2'
 import nodemailer from 'npm:nodemailer@10.1.7'
 import { createNewsletterHandler } from './handler.mjs'
+import { secretKey } from '../_shared/supabase-keys.mjs'
 
 const env = (name: string) => Deno.env.get(name)
 // Reuse the site's configured sender, with optional newsletter-specific settings.
@@ -13,7 +14,7 @@ const transport = nodemailer.createTransport({
   disableFileAccess: true, disableUrlAccess: true,
 })
 const url = env('SUPABASE_URL')!
-const key = env('SUPABASE_SERVICE_ROLE_KEY')!
+const key = secretKey(env)!
 const admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
 // Public subscriptions require double opt-in. Capability tokens authorize
 // confirmation/unsubscribe; the scheduler uses a separate Vault credential.

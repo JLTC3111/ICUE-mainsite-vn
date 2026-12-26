@@ -1,5 +1,6 @@
 import { isIP } from 'node:net'
 import { resolveServerEnv } from '../../news-app/src/lib/serverEnv.js'
+import { keyHeaders } from '../../news-app/supabase/functions/_shared/supabase-keys.mjs'
 
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
 const reply = (body, status = 200) => Response.json(body, { status, headers })
@@ -57,7 +58,7 @@ export function createNetworkHandler({ env = resolveServerEnv(), fetchImpl = fet
       }
       const saved = await fetchImpl(`${url}/rest/v1/rpc/room_chat_network_record`, {
         method: 'POST', signal,
-        headers: { apikey: service, Authorization: `Bearer ${service}`, 'Content-Type': 'application/json' },
+        headers: { ...keyHeaders(service), 'Content-Type': 'application/json' },
         body: JSON.stringify({ p_user_id: user.id, p_ip: ip, p_source: ip ? 'netlify_context' : 'unavailable', p_vpn_status: assessment.vpn_status, p_proxy_status: assessment.proxy_status, p_provider: assessment.provider }),
       })
       if (!saved.ok) { requests.delete(user.id); return reply({ error: 'Network log could not be saved.' }, 503) }
