@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import worker from '../../cloudflare/files/worker.mjs'
+import { readFile } from 'node:fs/promises'
+import worker, { FILES } from '../../cloudflare/files/worker.mjs'
 
 const url = 'https://files.test/docs/capability_statement.pdf'
 const env = {
@@ -37,4 +38,34 @@ test('supports resumed downloads and unchanged copies', async () => {
 test('nothing else in the bucket can be read or changed', async () => {
   assert.equal((await get('https://files.test/private.pdf')).status, 404)
   assert.equal((await get(url, { method: 'PUT', body: 'x' })).status, 405)
+})
+
+test('videos and archives keep their own type and cache time', async () => {
+  const video = await get('https://files.test/newsroom/b4c91dc6-4d85-40fc-b44b-c700bad8ef17.mp4', { headers: { Range: 'bytes=2-5' } })
+  assert.equal(video.status, 206)
+  assert.equal(video.headers.get('Content-Type'), 'video/mp4')
+  assert.match(video.headers.get('Cache-Control'), /immutable/)
+  const archive = await get('https://files.test/files/photos.zip')
+  assert.equal(archive.headers.get('Content-Type'), 'application/zip')
+  assert.equal(archive.headers.get('Cache-Control'), 'public, max-age=86400')
+})
+
+test('every listed file is sent with a known type', async () => {
+  for (const key of FILES) {
+    assert.match((await get(`https://files.test/${key}`)).headers.get('Content-Type'), /^(application|audio|font|video)\//, key)
+  }
+})
+
+test('every redirect to the file server names a file it serves', async () => {
+  const redirects = await readFile(new URL('../../_redirects', import.meta.url), 'utf8')
+  const targets = [...redirects.matchAll(/https:\/\/icue-files\.[\w.-]+\/(\S+)/g)].map((match) => match[1])
+  assert(targets.length >= 6)
+  for (const target of targets) assert(FILES.has(target), target)
+})
+
+test('only fonts can be read by scripts on other sites', async () => {
+  const font = await get('https://files.test/fonts/NotoSansCJKjp-Regular.ttf')
+  assert.equal(font.headers.get('Content-Type'), 'font/ttf')
+  assert.equal(font.headers.get('Access-Control-Allow-Origin'), '*')
+  assert.equal((await get()).headers.has('Access-Control-Allow-Origin'), false)
 })

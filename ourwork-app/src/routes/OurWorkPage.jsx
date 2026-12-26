@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  CAPABILITY_STATEMENT_URL,
   capabilityStatementFilename,
+  capabilityStatementUrl,
 } from '@icue/site-routes/capabilityStatement.js'
 import { getOurWorkContent, IMAGE_SIZES } from '../data/ourWorkScopes'
 import { assetUrl } from '../lib/assets'
@@ -220,7 +220,7 @@ export default function OurWorkPage() {
         <div className="ow-close__actions">
           <a
             className="ow-btn ow-btn--primary"
-            href={CAPABILITY_STATEMENT_URL}
+            href={capabilityStatementUrl(lang)}
             download={capabilityStatementFilename(lang)}
           >
             <svg

@@ -1,3 +1,16 @@
+# Large downloads are served from Cloudflare R2 (cloudflare/files).
+# "!" because copies of these files are also in the build.
+/files/photos.zip  https://icue-files.skycastle3-fc2.workers.dev/files/photos.zip  302!
+/public/files/photos.zip  https://icue-files.skycastle3-fc2.workers.dev/files/photos.zip  302!
+/news/articles/article_1/video_1.mp4  https://icue-files.skycastle3-fc2.workers.dev/news/articles/article_1/video_1.mp4  302!
+/public/news/articles/article_1/video_1.mp4  https://icue-files.skycastle3-fc2.workers.dev/news/articles/article_1/video_1.mp4  302!
+/news/articles/article_3/video_1.mp4  https://icue-files.skycastle3-fc2.workers.dev/news/articles/article_3/video_1.mp4  302!
+/public/news/articles/article_3/video_1.mp4  https://icue-files.skycastle3-fc2.workers.dev/news/articles/article_3/video_1.mp4  302!
+/news/articles/article_3/video_2.mp4  https://icue-files.skycastle3-fc2.workers.dev/news/articles/article_3/video_2.mp4  302!
+/public/news/articles/article_3/video_2.mp4  https://icue-files.skycastle3-fc2.workers.dev/news/articles/article_3/video_2.mp4  302!
+/news/articles/article_3/video_3.mp4  https://icue-files.skycastle3-fc2.workers.dev/news/articles/article_3/video_3.mp4  302!
+/public/news/articles/article_3/video_3.mp4  https://icue-files.skycastle3-fc2.workers.dev/news/articles/article_3/video_3.mp4  302!
+
 # A missing script must not get a page: under the year-long rule in _headers, browsers
 # would keep that page in place of the script. Redirects do not get that rule, and
 # files that exist are still served as they are.
@@ -191,6 +204,8 @@
 /src/card.js         /public/card.js                 200
 /profilePhotos/*     /public/profilePhotos/:splat    200
 /flags/*             /public/flags/:splat            200
+# The 92 MB capability statement is served from Cloudflare R2 (cloudflare/files).
+/docs/capability_statement.pdf  https://icue-files.skycastle3-fc2.workers.dev/docs/capability_statement.pdf  302
 /docs/*              /public/docs/:splat             200
 /models/*            /public/models/:splat           200
 /aboutUs/*           /public/aboutUs/:splat          200

@@ -1,6 +1,8 @@
 {
   // Serves large public ICUE documents from R2. Deploy from this folder.
   "name": "icue-files",
+  // The ICUE main sites, contracts and HR account.
+  "account_id": "fc28009f7458dd5ad8cb9ad67a1b4fd8",
   "main": "worker.mjs",
   "compatibility_date": "2026-10-01",
   "workers_dev": true,

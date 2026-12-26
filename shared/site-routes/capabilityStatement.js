@@ -1,8 +1,8 @@
 import { normalizeUiLocale } from './mainSitePaths.js'
 
 /**
- * Site-root path, not an app asset: the PDF is ~88 MB and lives once in
- * public/docs/. `_redirects` maps /docs/* → /public/docs/:splat.
+ * Site-root path, not an app asset. `_redirects` sends it to Cloudflare R2
+ * (see cloudflare/files), so the ~88 MB PDF does not use Netlify bandwidth.
  */
 export const CAPABILITY_STATEMENT_URL = '/docs/capability_statement.pdf'
 
@@ -24,4 +24,12 @@ const CAPABILITY_STATEMENT_FILENAMES = {
 export function capabilityStatementFilename(lang) {
   const locale = normalizeUiLocale(lang, 'en')
   return CAPABILITY_STATEMENT_FILENAMES[locale] || CAPABILITY_STATEMENT_FILENAMES.en
+}
+
+/**
+ * Browsers ignore the `download` name once a link leaves the site, so the
+ * file server is told the name too.
+ */
+export function capabilityStatementUrl(lang) {
+  return `${CAPABILITY_STATEMENT_URL}?name=${encodeURIComponent(capabilityStatementFilename(lang))}`
 }

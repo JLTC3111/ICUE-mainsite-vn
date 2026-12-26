@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { withLocale } from '@icue/site-routes/mainSitePaths.js'
-import { capabilityStatementFilename } from '@icue/site-routes/capabilityStatement.js'
+import { capabilityStatementFilename, capabilityStatementUrl } from '@icue/site-routes/capabilityStatement.js'
 import { openZaloChat } from '@icue/zalo/zaloLink'
 import {
   CHAT,
@@ -134,7 +134,7 @@ export default function ContactRail() {
           <a
             key={item.id}
             className="ct-rail__link"
-            href={item.download ? item.href : withLocale(item.href, lang)}
+            href={item.download ? capabilityStatementUrl(lang) : withLocale(item.href, lang)}
             download={item.download ? capabilityStatementFilename(lang) : undefined}
           >
             {t(`shortcuts.${item.id}`)}
